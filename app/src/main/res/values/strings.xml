@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">ConsoleS</string>
+    <string name="accessibility_service_label">ConsoleS S!pad Input Bridge</string>
+    <string name="accessibility_service_description">Optional input bridge that translates S!pad wireless controller commands from your local Wi-Fi into navigation and directional gestures for external emulators launched from ConsoleS.</string>
+    <string name="tv_mirror_channel_name">ConsoleS Smart TV Mirror</string>
+    <string name="tv_mirror_notification_title">ConsoleS Smart TV Mirror Active</string>
+    <string name="tv_mirror_notification_text">Streaming live screen to local Wi-Fi Smart TV browser on port 8080.</string>
+</resources>

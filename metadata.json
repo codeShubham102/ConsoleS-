@@ -1,0 +1,6 @@
+{
+  "name": "ConsoleS",
+  "description": "PS4-style living-room Android game console hub with procedural audio, S!pad Wi-Fi controller pairing, USB OTG PS1-PS4 ROM scanning, Potato Mode performance optimizer, built-in arcade mini-games, and Smart TV mirroring.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
