@@ -81,10 +81,10 @@ Grab the latest ready-to-install APK directly from **[GitHub Releases](../../rel
 
 ## Automated APK Builds & GitHub Releases
 
-This repository includes a GitHub Actions workflow at `.github/workflows/build-apk.yml` that automatically runs tests, builds the APK, and publishes it directly to **GitHub Releases** on:
+This repository includes a GitHub Actions workflow at `.github/workflows/build-apk.yml` that automatically builds the APK and publishes it directly to **GitHub Releases** on:
 - Every push to `main` / `master` or manual trigger (**Actions → Build Android APK → Run workflow**) — automatically updates the **`ConsoleS Latest APK`** release with direct APK downloads (`ConsoleS-debug.apk`, plus `ConsoleS-release.apk` if signing secrets are set)
 - Every version tag push (`v*`, e.g., `v1.0.0`) — publishes a permanent versioned GitHub Release with release notes and attached APKs
-- Pull requests to `main` / `master` — runs tests and builds the APK as an Actions artifact for review
+- Pull requests to `main` / `master` — builds the APK as an Actions artifact for review
 
 ### Downloading Built APKs
 Anyone can download the latest APK directly from the repository's **Releases** sidebar (**`ConsoleS Latest APK`** → **Assets** → **`ConsoleS-debug.apk`**) without logging into GitHub or extracting a ZIP file.
