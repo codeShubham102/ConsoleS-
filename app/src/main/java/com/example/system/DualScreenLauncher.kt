@@ -80,7 +80,7 @@ object DualScreenLauncher {
         if (tvDisplay == null) {
             showToastOnMain(
                 context,
-                "Connect Smart View / HDMI TV first to use Dual-Screen S!pad Mode"
+                "Connect Wireless Smart View TV first to use Dual-Screen S!pad Mode"
             )
             context.startActivity(gameIntent)
             return LaunchOutcome(dualScreenActivated = false, warningToastShown = true)

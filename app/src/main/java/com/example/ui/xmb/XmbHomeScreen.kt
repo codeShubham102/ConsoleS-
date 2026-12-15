@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,14 +38,16 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Gamepad
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -117,10 +118,11 @@ fun XmbHomeScreen(
     onToggleDarkMode: () -> Unit,
     onToggleSound: () -> Unit,
     onToggleVirtualPad: () -> Unit,
+    onOpenControllerDeck: () -> Unit,
     onOpenSpadSheet: () -> Unit,
     onOpenTvMirrorSheet: () -> Unit,
     onOpenSettings: () -> Unit,
-    onMountUsbDrive: () -> Unit,
+    onPickCartridgeFile: () -> Unit,
     onOpenGithub: () -> Unit,
     onOpenYoutube: () -> Unit
 ) {
@@ -142,14 +144,13 @@ fun XmbHomeScreen(
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         val isTabletWide = maxWidth >= 840.dp
-        val tileWidth = if (isTabletWide) 174.dp else 146.dp
-        val tileHeight = if (isTabletWide) 144.dp else 118.dp
+        val tileWidth = if (isTabletWide) 174.dp else 148.dp
+        val tileHeight = if (isTabletWide) 144.dp else 120.dp
 
         Column(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // 1. TOP PS4 STATUS & QUICK-ACTION BAR
             XmbTopStatusBar(
                 activeProfile = activeProfile,
                 clockText = clockText,
@@ -163,19 +164,18 @@ fun XmbHomeScreen(
                 localIp = networkStatus.localIp,
                 connectedPlayers = connectedPlayers,
                 tvMirrorState = tvMirrorState,
-                usbVolumeLabel = usbVolumeLabel,
                 usbRomCount = usbRomCount,
                 onTogglePotatoMode = onTogglePotatoMode,
                 onToggleDarkMode = onToggleDarkMode,
                 onToggleSound = onToggleSound,
                 onToggleVirtualPad = onToggleVirtualPad,
+                onOpenControllerDeck = onOpenControllerDeck,
                 onOpenSpadSheet = onOpenSpadSheet,
                 onOpenTvMirrorSheet = onOpenTvMirrorSheet,
-                onMountUsbDrive = onMountUsbDrive,
+                onPickCartridgeFile = onPickCartridgeFile,
                 onOpenSettings = onOpenSettings
             )
 
-            // 2. GENERATION FILTER TABS (All Games, PS4, PS3, PS2, PSP, PS1)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -185,11 +185,9 @@ fun XmbHomeScreen(
             ) {
                 val filterTabs = listOf(
                     ConsolePlatform.ALL,
-                    ConsolePlatform.PS4,
-                    ConsolePlatform.PS3,
-                    ConsolePlatform.PS2,
-                    ConsolePlatform.PSP,
-                    ConsolePlatform.PS1
+                    ConsolePlatform.ARCADE,
+                    ConsolePlatform.CARTRIDGE,
+                    ConsolePlatform.SYSTEM
                 )
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -200,9 +198,7 @@ fun XmbHomeScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    if (active) palette.accent else palette.glassSurface
-                                )
+                                .background(if (active) palette.accent else palette.glassSurface)
                                 .border(
                                     width = 1.dp,
                                     color = if (active) Color.White.copy(alpha = 0.7f) else palette.glassBorder,
@@ -221,7 +217,6 @@ fun XmbHomeScreen(
                     }
                 }
 
-                // Hardware Tier Badge
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
@@ -239,14 +234,13 @@ fun XmbHomeScreen(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "${hardwareProfile.tier.code} • ${hardwareProfile.vulkanVersionLabel}",
+                        text = "${hardwareProfile.tier.code} • 100% Wireless",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textSecondary
                     )
                 }
             }
 
-            // 3. HORIZONTAL XMB GLASSMORPHIC TILE RIBBON
             LazyRow(
                 state = listState,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -264,17 +258,12 @@ fun XmbHomeScreen(
                         width = tileWidth,
                         height = tileHeight,
                         onClick = {
-                            if (isFocused) {
-                                onLaunchItem(item)
-                            } else {
-                                onFocusItem(idx)
-                            }
+                            if (isFocused) onLaunchItem(item) else onFocusItem(idx)
                         }
                     )
                 }
             }
 
-            // 4. ANIMATED LIVEAREA METADATA DRAWER BELOW FOCUSED TILE
             AnimatedContent(
                 targetState = focusedItem,
                 transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -287,11 +276,11 @@ fun XmbHomeScreen(
                         item = item,
                         advice = advice,
                         potatoModeEnabled = potatoModeEnabled,
+                        tvMirrorState = tvMirrorState,
                         usbRomCount = usbRomCount,
                         usbVolumeLabel = usbVolumeLabel,
                         onLaunch = { onLaunchItem(item) },
                         onTogglePotatoMode = onTogglePotatoMode,
-                        onMountUsb = onMountUsbDrive,
                         onOpenGithub = onOpenGithub,
                         onOpenYoutube = onOpenYoutube
                     )
@@ -315,15 +304,15 @@ private fun XmbTopStatusBar(
     localIp: String,
     connectedPlayers: List<SpadControllerState>,
     tvMirrorState: TvMirrorState,
-    usbVolumeLabel: String,
     usbRomCount: Int,
     onTogglePotatoMode: () -> Unit,
     onToggleDarkMode: () -> Unit,
     onToggleSound: () -> Unit,
     onToggleVirtualPad: () -> Unit,
+    onOpenControllerDeck: () -> Unit,
     onOpenSpadSheet: () -> Unit,
     onOpenTvMirrorSheet: () -> Unit,
-    onMountUsbDrive: () -> Unit,
+    onPickCartridgeFile: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val palette = LocalConsolePalette.current
@@ -338,7 +327,6 @@ private fun XmbTopStatusBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left cluster: User avatar + S!pad IP + P1..P4 light-bar dots + USB badge
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -369,7 +357,6 @@ private fun XmbTopStatusBar(
                 )
             }
 
-            // Wi-Fi IP + S!pad Pair pill
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
@@ -388,7 +375,6 @@ private fun XmbTopStatusBar(
                     fontFamily = MonoFontFamily,
                     color = palette.textPrimary
                 )
-                // P1..P4 Light-bar indicators
                 SpadPlayerSlot.entries.forEach { slot ->
                     val online = connectedPlayers.any { it.slot == slot }
                     Box(
@@ -400,7 +386,6 @@ private fun XmbTopStatusBar(
                 }
             }
 
-            // USB OTG Drive Badge
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
@@ -411,19 +396,19 @@ private fun XmbTopStatusBar(
                         RoundedCornerShape(999.dp)
                     )
                     .testTag("top_usb_badge")
-                    .clickable { onMountUsbDrive() }
+                    .clickable { onPickCartridgeFile() }
                     .padding(horizontal = 9.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
-                    Icons.Default.Usb,
-                    contentDescription = "USB OTG Storage",
+                    Icons.Default.FolderOpen,
+                    contentDescription = "Load Retro Cartridge",
                     tint = if (usbRomCount > 0) palette.successMint else palette.textSecondary,
                     modifier = Modifier.size(13.dp)
                 )
                 Text(
-                    text = if (usbRomCount > 0) "$usbRomCount ROMs" else "Mount USB",
+                    text = if (usbRomCount > 0) "+$usbRomCount ROMs" else "Load ROM",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textPrimary,
                     maxLines = 1
@@ -431,12 +416,10 @@ private fun XmbTopStatusBar(
             }
         }
 
-        // Right cluster: POTATO MODE pill, TV Mirror pill, Virtual Pad, Sound Mute, Settings, RAM/Battery/Clock
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Glowing Amber/Lime Potato Mode Quick-Toggle Pill
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
@@ -454,9 +437,9 @@ private fun XmbTopStatusBar(
                     )
                     .testTag("top_potato_mode_pill")
                     .clickable { onTogglePotatoMode() }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Bolt,
@@ -465,25 +448,20 @@ private fun XmbTopStatusBar(
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = if (potatoModeEnabled) {
-                        "POTATO MODE ON • ${availableRamMb}MB • +${estimatedFpsBoost}FPS"
-                    } else {
-                        "POTATO OFF • ${availableRamMb}MB"
-                    },
+                    text = if (potatoModeEnabled) "POTATO ON • +${estimatedFpsBoost}FPS" else "POTATO • ${availableRamMb}MB",
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = MonoFontFamily,
                     color = if (potatoModeEnabled) palette.potatoLime else palette.textPrimary
                 )
             }
 
-            // Smart TV Mirroring button
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(if (tvMirrorState.isRunning) palette.accent.copy(alpha = 0.25f) else palette.glassSurfaceElevated)
+                    .background(if (tvMirrorState.isAnyTvActive) palette.successMint.copy(alpha = 0.22f) else palette.glassSurfaceElevated)
                     .border(
                         1.dp,
-                        if (tvMirrorState.isRunning) palette.accent else palette.glassBorder,
+                        if (tvMirrorState.isAnyTvActive) palette.successMint else palette.glassBorder,
                         RoundedCornerShape(999.dp)
                     )
                     .testTag("top_tv_mirror_pill")
@@ -493,34 +471,64 @@ private fun XmbTopStatusBar(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
-                    Icons.Default.Cast,
-                    contentDescription = "Smart TV Mirroring",
-                    tint = if (tvMirrorState.isRunning) palette.accent else palette.textPrimary,
+                    Icons.Default.Tv,
+                    contentDescription = "Wireless ConsoleS TV Output",
+                    tint = if (tvMirrorState.isAnyTvActive) palette.successMint else palette.textPrimary,
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = if (tvMirrorState.isRunning) "TV LIVE" else "TV",
+                    text = when {
+                        tvMirrorState.isHdmiPresentationActive && tvMirrorState.isRunning -> "SMART+WIFI"
+                        tvMirrorState.isHdmiPresentationActive -> "SMART VIEW"
+                        tvMirrorState.isRunning -> "TV LIVE"
+                        else -> "WI-FI TV"
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = palette.textPrimary
+                    color = if (tvMirrorState.isAnyTvActive) palette.successMint else palette.textPrimary
                 )
             }
 
-            // Virtual DualShock 4 Overlay Toggle
-            IconButton(
-                onClick = onToggleVirtualPad,
-                modifier = Modifier
-                    .size(34.dp)
-                    .testTag("top_virtual_pad_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Gamepad,
-                    contentDescription = "Toggle Virtual DualShock 4",
-                    tint = if (virtualPadEnabled) palette.accent else palette.textSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
+            if (tvMirrorState.isAnyTvActive) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(palette.accent.copy(alpha = 0.26f))
+                        .border(1.dp, palette.accent, RoundedCornerShape(999.dp))
+                        .testTag("top_controller_deck_pill")
+                        .clickable { onOpenControllerDeck() }
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Gamepad,
+                        contentDescription = "Open Phone Controller Deck",
+                        tint = palette.accent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "DECK",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary
+                    )
+                }
+            } else {
+                IconButton(
+                    onClick = onToggleVirtualPad,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("top_virtual_pad_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Gamepad,
+                        contentDescription = "Toggle Virtual DualShock 4",
+                        tint = if (virtualPadEnabled) palette.accent else palette.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
-            // OLED Dark Mode Quick Toggle
             IconButton(
                 onClick = onToggleDarkMode,
                 modifier = Modifier
@@ -535,7 +543,6 @@ private fun XmbTopStatusBar(
                 )
             }
 
-            // Quick UI Audio Mute Toggle
             IconButton(
                 onClick = onToggleSound,
                 modifier = Modifier
@@ -550,7 +557,6 @@ private fun XmbTopStatusBar(
                 )
             }
 
-            // Settings Button
             IconButton(
                 onClick = onOpenSettings,
                 modifier = Modifier
@@ -565,7 +571,6 @@ private fun XmbTopStatusBar(
                 )
             }
 
-            // Battery & Clock
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -582,7 +587,7 @@ private fun XmbTopStatusBar(
                     fontFamily = MonoFontFamily,
                     color = palette.textSecondary
                 )
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(3.dp))
                 Text(
                     text = clockText,
                     style = MaterialTheme.typography.labelMedium,
@@ -610,23 +615,24 @@ private fun XmbConsoleTile(
     )
 
     val drawableRes = when (item.kind) {
-        TileKind.MINI_GAME_SPACE_SHOOTER -> R.drawable.img_space_shooter_1796823642343
-        TileKind.MINI_GAME_NEON_PONG -> R.drawable.img_neon_pong_1796823642827
-        TileKind.WIFI_STREAM_CHIAKI,
-        TileKind.WIFI_STREAM_REMOTE_PLAY,
-        TileKind.WIFI_STREAM_MOONLIGHT -> R.drawable.img_wifi_stream_1796823643469
+        TileKind.GAME_SPACE_SHOOTER -> R.drawable.img_space_shooter_1796823642343
+        TileKind.GAME_NEON_PONG -> R.drawable.img_neon_pong_1796823642827
+        TileKind.GAME_CYBER_DRIFT -> R.drawable.img_cyber_drift_gt_1797331863472
+        TileKind.BUNDLED_CARTRIDGE,
+        TileKind.LOCAL_CARTRIDGE,
+        TileKind.LOAD_CARTRIDGE_ACTION -> R.drawable.img_retro_cartridge_vault_1797331863549
+        TileKind.TV_OUTPUT_ACTION -> R.drawable.img_wifi_stream_1796823643469
         else -> null
     }
 
-    val platformColor = when (item.platform) {
-        ConsolePlatform.PS4 -> Color(0xFF0070D1)
-        ConsolePlatform.PS3 -> Color(0xFF6366F1)
-        ConsolePlatform.PS2 -> Color(0xFF2563EB)
-        ConsolePlatform.PSP -> Color(0xFF0EA5E9)
-        ConsolePlatform.PS1 -> Color(0xFF94A3B8)
-        ConsolePlatform.ARCADE -> Color(0xFF00C2FF)
-        ConsolePlatform.STREAM -> Color(0xFF10B981)
-        else -> palette.accent
+    val platformColor = when (item.kind) {
+        TileKind.GAME_NOVA_BREAKER -> Color(0xFF8B5CF6)
+        TileKind.GAME_RETRO_ARENA -> Color(0xFF10B981)
+        TileKind.TV_OUTPUT_ACTION -> Color(0xFF06B6D4)
+        TileKind.BUNDLED_CARTRIDGE, TileKind.LOCAL_CARTRIDGE -> Color(0xFFF59E0B)
+        TileKind.LOAD_CARTRIDGE_ACTION -> Color(0xFF22C55E)
+        TileKind.ABOUT_CREATOR -> Color(0xFF3B82F6)
+        else -> Color(0xFF00B8FF)
     }
 
     Box(
@@ -651,25 +657,23 @@ private fun XmbConsoleTile(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            // Scrim for crisp title legibility
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.82f))
+                            colors = listOf(Color.Black.copy(alpha = 0.14f), Color.Black.copy(alpha = 0.84f))
                         )
                     )
             )
         } else {
-            // Styled metallic glass card for ROMs, USB Mount, and Creator tile
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.linearGradient(
                             colors = listOf(
-                                platformColor.copy(alpha = 0.42f),
+                                platformColor.copy(alpha = 0.55f),
                                 palette.glassSurfaceElevated,
                                 Color(0xFF050B18)
                             )
@@ -679,18 +683,18 @@ private fun XmbConsoleTile(
             ) {
                 Icon(
                     imageVector = when (item.kind) {
-                        TileKind.USB_MOUNT_ACTION -> Icons.Default.Usb
+                        TileKind.GAME_NOVA_BREAKER -> Icons.Default.GridView
+                        TileKind.GAME_RETRO_ARENA -> Icons.Default.MyLocation
                         TileKind.ABOUT_CREATOR -> Icons.Default.Code
                         else -> Icons.Default.SportsEsports
                     },
                     contentDescription = item.title,
-                    tint = Color.White.copy(alpha = 0.35f),
-                    modifier = Modifier.size(44.dp)
+                    tint = Color.White.copy(alpha = 0.45f),
+                    modifier = Modifier.size(46.dp)
                 )
             }
         }
 
-        // Top-left platform badge
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -700,13 +704,17 @@ private fun XmbConsoleTile(
                 .padding(horizontal = 7.dp, vertical = 2.dp)
         ) {
             Text(
-                text = item.platform.shortCode,
+                text = when (item.kind) {
+                    TileKind.BUNDLED_CARTRIDGE -> "8-BIT"
+                    TileKind.LOCAL_CARTRIDGE -> "ROM"
+                    TileKind.TV_OUTPUT_ACTION -> "WI-FI TV"
+                    else -> item.platform.shortCode
+                },
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                 color = Color.White
             )
         }
 
-        // Bottom title
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -723,7 +731,7 @@ private fun XmbConsoleTile(
             Text(
                 text = item.subtitle,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.78f),
+                color = Color.White.copy(alpha = 0.80f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -736,11 +744,11 @@ private fun LiveAreaDrawer(
     item: GameTileItem,
     advice: PerformanceAdvice,
     potatoModeEnabled: Boolean,
+    tvMirrorState: TvMirrorState,
     usbRomCount: Int,
     usbVolumeLabel: String,
     onLaunch: () -> Unit,
     onTogglePotatoMode: () -> Unit,
-    onMountUsb: () -> Unit,
     onOpenGithub: () -> Unit,
     onOpenYoutube: () -> Unit
 ) {
@@ -756,7 +764,6 @@ private fun LiveAreaDrawer(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left: Title + Platform + Hardware Compatibility Badge + USB Storage metadata
         Column(modifier = Modifier.weight(1.35f)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -810,13 +817,18 @@ private fun LiveAreaDrawer(
 
             Text(
                 text = when (item.kind) {
-                    TileKind.ABOUT_CREATOR -> "Made by CodeShubham102 • Companion Ecosystem for S!pad Wireless Controller"
-                    TileKind.USB_MOUNT_ACTION -> if (usbRomCount > 0) {
-                        "$usbVolumeLabel mounted • $usbRomCount PlayStation ROMs indexed via SAF"
+                    TileKind.ABOUT_CREATOR -> "Made by CodeShubham102 • 100% Wireless Living-Room Console & S!pad Hub"
+                    TileKind.LOAD_CARTRIDGE_ACTION -> if (usbRomCount > 0) {
+                        "$usbRomCount local cartridges indexed ($usbVolumeLabel) • Pick any .ch8 / .c8 / .sc8 / .rom file"
                     } else {
-                        "Connect a FAT32, exFAT, or NTFS USB OTG drive with /PS1, /PS2, /PSP, /PS3, or /PS4 folders"
+                        "Load any CHIP-8 / Super-CHIP (.ch8, .c8, .sc8, .rom) file from phone storage into the built-in Retro VM"
                     }
-                    else -> "${item.subtitle} • LiveArea Ready"
+                    TileKind.TV_OUTPUT_ACTION -> if (tvMirrorState.isAnyTvActive) {
+                        "Wireless TV Active (${tvMirrorState.mode.label}) • TV shows ONLY ConsoleS, never your phone screen"
+                    } else {
+                        "Wirelessly stream ONLY ConsoleS to any Smart TV browser (:8080) or Wireless Smart View while phone becomes DualShock 4"
+                    }
+                    else -> "${item.subtitle} • 100% Wireless & Built-In"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.textSecondary,
@@ -827,7 +839,6 @@ private fun LiveAreaDrawer(
 
         Spacer(modifier = Modifier.width(14.dp))
 
-        // Middle: Inline LiveArea Potato Mode Switch (or Social pills if Creator tile is focused!)
         if (item.kind == TileKind.ABOUT_CREATOR) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(
@@ -854,7 +865,6 @@ private fun LiveAreaDrawer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Inline Potato Mode switch directly in LiveArea before launch
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
@@ -875,7 +885,7 @@ private fun LiveAreaDrawer(
                             color = if (potatoModeEnabled) palette.potatoLime else palette.textPrimary
                         )
                         Text(
-                            text = if (potatoModeEnabled) "50% Res • Shader Strip" else "Full Visual Quality",
+                            text = if (potatoModeEnabled) "480p Fast Wi-Fi TV" else "720p60 Full Quality",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.textSecondary
                         )
@@ -891,7 +901,6 @@ private fun LiveAreaDrawer(
                     )
                 }
 
-                // Primary Start / Launch CTA
                 Button(
                     onClick = onLaunch,
                     shape = RoundedCornerShape(12.dp),
@@ -904,16 +913,20 @@ private fun LiveAreaDrawer(
                         .testTag("livearea_launch_button")
                 ) {
                     Icon(
-                        imageVector = if (item.kind == TileKind.USB_MOUNT_ACTION) Icons.Default.Usb else Icons.Default.PlayArrow,
-                        contentDescription = "Start",
+                        imageVector = when (item.kind) {
+                            TileKind.LOAD_CARTRIDGE_ACTION -> Icons.Default.FolderOpen
+                            TileKind.TV_OUTPUT_ACTION -> Icons.Default.Cast
+                            else -> Icons.Default.PlayArrow
+                        },
+                        contentDescription = "Launch",
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = when (item.kind) {
-                            TileKind.USB_MOUNT_ACTION -> "Mount USB Drive"
-                            TileKind.ABOUT_CREATOR -> "Open Creator Hub"
-                            else -> "Start"
+                            TileKind.LOAD_CARTRIDGE_ACTION -> "Load Cartridge"
+                            TileKind.TV_OUTPUT_ACTION -> "Wireless TV"
+                            else -> "Play Now"
                         },
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                     )

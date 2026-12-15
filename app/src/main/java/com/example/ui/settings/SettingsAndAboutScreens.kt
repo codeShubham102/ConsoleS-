@@ -24,10 +24,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -73,10 +73,10 @@ import kotlin.math.roundToInt
 
 private enum class SettingsTab(val title: String, val icon: ImageVector) {
     POTATO("Potato Mode", Icons.Default.Bolt),
-    HARDWARE("Hardware Tier", Icons.Default.Memory),
+    HARDWARE("Built-In Engines", Icons.Default.Memory),
     THEMES_AUDIO("Themes & Audio", Icons.Default.Palette),
-    SPAD_INPUT("TV & Controller", Icons.Default.Gamepad),
-    USB_STORAGE("USB OTG Storage", Icons.Default.Usb),
+    SPAD_INPUT("Wireless TV & Pad", Icons.Default.Gamepad),
+    USB_STORAGE("Retro Cartridges", Icons.Default.FolderOpen),
     ABOUT("About ConsoleS", Icons.Default.Code)
 }
 
@@ -221,9 +221,9 @@ fun ConsoleSettingsScreen(
             ) {
                 when (activeTab) {
                     SettingsTab.POTATO -> {
-                        Text("Potato Mode — Low-End PS3 & PS2 Booster", style = MaterialTheme.typography.titleLarge, color = palette.potatoLime)
+                        Text("Potato Mode — Low-End 60fps & Fast Wi-Fi TV Booster", style = MaterialTheme.typography.titleLarge, color = palette.potatoLime)
                         Text(
-                            "Drops internal resolution to 50% (360p–480p), disables AA/AF/V-Sync, enables async shader compilation & SPU loop detection, freezes ConsoleS wave animations/SFX during play, requests Sustained Performance Mode, and trims RAM.",
+                            "Pauses background silk waves during play, switches Wireless Smart TV Broadcast to ultra-fast 480p low-latency encoding, locks Sustained Performance Mode, and trims RAM for smooth 60fps on older phones.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textSecondary
                         )
@@ -233,22 +233,16 @@ fun ConsoleSettingsScreen(
                             checked = settings.potatoModeEnabled,
                             onCheckedChange = { onTogglePotatoMode() }
                         )
-                        SettingsToggleRow(
-                            title = "Auto-Stream PS3/PS4 in Potato Mode",
-                            subtitle = "Routes heavy PS3/PS4 titles to 720p60 Moonlight / Chiaki on Tier B hardware",
-                            checked = settings.autoStreamHeavyInPotato,
-                            onCheckedChange = onToggleAutoStreamPotato
-                        )
                         Button(
                             onClick = onExportPotatoConfigs,
                             colors = ButtonDefaults.buttonColors(containerColor = palette.potatoLime, contentColor = Color(0xFF0A1400))
                         ) {
-                            Text("Export Ultra-Low PS3 / PS2 / PSP Config Profiles Now", fontWeight = FontWeight.Bold)
+                            Text("Trim Memory & Lock 60fps Pacing Now", fontWeight = FontWeight.Bold)
                         }
                     }
 
                     SettingsTab.HARDWARE -> {
-                        Text("Android PS3 & PS4 Hardware Auto-Profiler", style = MaterialTheme.typography.titleLarge, color = palette.accent)
+                        Text("ConsoleS Self-Contained Wireless Engines & Hardware", style = MaterialTheme.typography.titleLarge, color = palette.accent)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -280,7 +274,7 @@ fun ConsoleSettingsScreen(
                             }
                         }
 
-                        Text("Detected PlayStation Emulators & Streamers", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                        Text("Built-In ConsoleS Engines (100% Wireless • Zero 3rd-Party Apps)", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
                         installedEmulators.chunked(2).forEach { pair ->
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 pair.forEach { (name, installed) ->
@@ -299,7 +293,7 @@ fun ConsoleSettingsScreen(
                                     ) {
                                         Text(name, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
                                         Text(
-                                            if (installed) "READY" else "NOT INSTALLED",
+                                            if (installed) "BUILT-IN" else "OFFLINE",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (installed) palette.successMint else palette.textSecondary
                                         )
@@ -390,9 +384,9 @@ fun ConsoleSettingsScreen(
                         ) {
                             Text(
                                 text = if (externalTvDisplayName != null) {
-                                    "TV Display Active: $externalTvDisplayName  •  Loopback UDP 127.0.0.1:9090 Ready"
+                                    "Wireless Smart View Active: $externalTvDisplayName  •  Loopback UDP 127.0.0.1:9090 Ready"
                                 } else {
-                                    "No external TV / HDMI display detected yet  •  Loopback UDP 0.0.0.0:9090 listening"
+                                    "No Wireless Smart View display active yet  •  Wi-Fi TV :8080 & S!pad UDP :9090 ready"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontFamily = MonoFontFamily,
@@ -480,9 +474,9 @@ fun ConsoleSettingsScreen(
                     }
 
                     SettingsTab.USB_STORAGE -> {
-                        Text("USB OTG Storage Manager (FAT32 / exFAT / NTFS)", style = MaterialTheme.typography.titleLarge, color = palette.accent)
+                        Text("Retro Cartridge Folder Manager (.ch8 / .c8 / .sc8 / .rom)", style = MaterialTheme.typography.titleLarge, color = palette.accent)
                         Text(
-                            text = "Indexed ROMs cached in Room: $usbRomCount • Last Volume: ${settings.lastUsbVolumeLabel.ifBlank { "None Mounted" }}",
+                            text = "Local cartridges indexed: $usbRomCount • Last Folder: ${settings.lastUsbVolumeLabel.ifBlank { "Phone Storage" }}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textSecondary
                         )
@@ -491,14 +485,14 @@ fun ConsoleSettingsScreen(
                                 onClick = onMountUsbDrive,
                                 colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color(0xFF021022))
                             ) {
-                                Text("Mount USB OTG / Add ROM Folder", fontWeight = FontWeight.Bold)
+                                Text("Scan Phone Cartridge Folder", fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(onClick = onClearUsbCache) {
-                                Text("Clear ROM Cache", color = palette.dangerCoral)
+                                Text("Clear Cartridge Cache", color = palette.dangerCoral)
                             }
                         }
                         if (settings.mountedUsbUris.isNotEmpty()) {
-                            Text("Persisted SAF Folders:", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
+                            Text("Saved Cartridge Folders:", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
                             settings.mountedUsbUris.forEach { uri ->
                                 Text(uri, style = MaterialTheme.typography.labelSmall, fontFamily = MonoFontFamily, color = palette.textSecondary)
                             }
@@ -594,7 +588,7 @@ private fun AboutCreatorCardContent(
             color = palette.textPrimary
         )
         Text(
-            text = "Built natively in Kotlin & Jetpack Compose with zero-asset procedural PCM console acoustics, USB OTG multi-generation PlayStation library management, Potato Mode performance tuning, and full-screen Smart TV mirroring.",
+            text = "Built natively in Kotlin & Jetpack Compose as a 100% wireless, self-contained living-room console with 5 built-in 60fps games, an in-app CHIP-8 / Super-CHIP Retro VM, procedural PCM acoustics, Built-In DualShock 4 Controller Deck, S!pad wireless support, and ConsoleS-only Wi-Fi Smart TV output.",
             style = MaterialTheme.typography.bodyMedium,
             color = palette.textSecondary
         )

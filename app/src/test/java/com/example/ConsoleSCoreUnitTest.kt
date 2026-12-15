@@ -1,11 +1,18 @@
 package com.example
 
 import androidx.compose.ui.graphics.Color
+import com.example.audio.ConsoleSoundEngine
 import com.example.data.RomRepository
+import com.example.engine.Chip8VirtualConsole
+import com.example.engine.ConsoleGameEngine
+import com.example.engine.ConsoleSceneSnapshot
 import com.example.input.ControllerInputBus
 import com.example.model.ConsoleSettings
 import com.example.model.ConsoleThemeId
+import com.example.model.NativeGameId
 import com.example.model.SpadButtonBit
+import com.example.model.SpadControllerState
+import com.example.model.SpadPlayerSlot
 import com.example.system.EmulatorLauncher
 import com.example.ui.theme.paletteForTheme
 import com.example.util.QrCodeGenerator
@@ -34,7 +41,6 @@ class ConsoleSCoreUnitTest {
         assertTrue(tvMatrix.size >= 21)
         assertEquals(tvMatrix.size, tvMatrix[0].size)
 
-        // Verify top-left 7x7 finder pattern outer border & center dot
         assertTrue(tvMatrix[0][0])
         assertTrue(tvMatrix[3][3])
         assertFalse(tvMatrix[1][1])
@@ -81,7 +87,6 @@ class ConsoleSCoreUnitTest {
         assertEquals(-0.5f, p1.ly, 0.02f)
         assertEquals(0.9f, p1.r2, 0.02f)
 
-        // Release only DPAD_RIGHT; CROSS and R2 stay held
         assertTrue(ControllerInputBus.ingestTextCommand("DPAD_RIGHT:0", "192.168.1.50", "UDP"))
         val updated = ControllerInputBus.players.value.first()
         assertEquals(SpadButtonBit.CROSS or SpadButtonBit.R2, updated.buttonsMask)
@@ -122,8 +127,59 @@ class ConsoleSCoreUnitTest {
 
     @Test
     fun `rom repository formats sizes cleanly`() {
-        assertEquals("USB OTG", RomRepository.formatFileSize(0L))
+        assertEquals("Local ROM", RomRepository.formatFileSize(0L))
+        assertEquals("4 KB", RomRepository.formatFileSize(4L * 1024L))
         assertEquals("512 MB", RomRepository.formatFileSize(512L * 1024L * 1024L))
         assertEquals("2.00 GB", RomRepository.formatFileSize(2L * 1024L * 1024L * 1024L))
+    }
+
+    @Test
+    fun `built-in chip8 virtual console runs all 3 bundled cartridges and supports save load state`() {
+        val vm = Chip8VirtualConsole()
+        assertEquals(3, Chip8VirtualConsole.bundledCartridges.size)
+
+        Chip8VirtualConsole.bundledCartridges.forEach { cart ->
+            assertTrue(vm.loadRom(cart.title, cart.romBytes, cart.controlsHint))
+            repeat(15) {
+                vm.applyGamepadInput(SpadButtonBit.DPAD_RIGHT, 1f, 0f)
+                vm.stepFrame(cyclesPerFrame = 12)
+            }
+            val snap = vm.snapshot()
+            assertEquals(cart.title, snap.title)
+            assertTrue("Expected visible pixels for ${cart.title}", snap.pixels.any { it })
+            assertTrue(vm.saveState())
+            assertTrue(vm.loadState())
+        }
+    }
+
+    @Test
+    fun `built-in console game engine simulates all 5 native games cleanly`() {
+        val sound = ConsoleSoundEngine().apply { soundEnabled = false }
+        val engine = ConsoleGameEngine(sound)
+        val pad = SpadControllerState(
+            slot = SpadPlayerSlot.P1,
+            deviceName = "TestPad",
+            remoteAddress = "127.0.0.1",
+            transport = "TEST",
+            lastSeenMs = 1L,
+            buttonsMask = SpadButtonBit.DPAD_RIGHT or SpadButtonBit.CROSS,
+            lx = 0.8f,
+            ly = -0.2f
+        )
+
+        NativeGameId.entries.forEach { gameId ->
+            engine.startGame(gameId)
+            var frame: ConsoleSceneSnapshot? = null
+            repeat(20) {
+                frame = engine.step(0.016f, pad, null)
+            }
+            when (gameId) {
+                NativeGameId.SPACE_SHOOTER -> assertTrue(frame is ConsoleSceneSnapshot.SpaceShooterFrame)
+                NativeGameId.NEON_PONG -> assertTrue(frame is ConsoleSceneSnapshot.NeonPongFrame)
+                NativeGameId.CYBER_DRIFT -> assertTrue(frame is ConsoleSceneSnapshot.CyberDriftFrame)
+                NativeGameId.NOVA_BREAKER -> assertTrue(frame is ConsoleSceneSnapshot.NovaBreakerFrame)
+                NativeGameId.RETRO_ARENA -> assertTrue(frame is ConsoleSceneSnapshot.RetroArenaFrame)
+            }
+        }
     }
 }

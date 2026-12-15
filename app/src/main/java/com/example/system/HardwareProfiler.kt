@@ -74,28 +74,21 @@ object HardwareProfiler {
         potatoModeEnabled: Boolean
     ): PerformanceAdvice {
         return when (item.kind) {
-            TileKind.MINI_GAME_SPACE_SHOOTER, TileKind.MINI_GAME_NEON_PONG -> PerformanceAdvice.NATIVE_60FPS
-            TileKind.WIFI_STREAM_CHIAKI, TileKind.WIFI_STREAM_REMOTE_PLAY, TileKind.WIFI_STREAM_MOONLIGHT ->
-                PerformanceAdvice.FPS_60_READY
-            TileKind.USB_MOUNT_ACTION, TileKind.ABOUT_CREATOR -> PerformanceAdvice.FPS_60_READY
-            TileKind.LOCAL_ROM -> when (item.platform) {
-                ConsolePlatform.PS1, ConsolePlatform.PSP -> PerformanceAdvice.FPS_60_READY
-                ConsolePlatform.PS2 -> when (profile.tier) {
-                    HardwareTier.TIER_S -> PerformanceAdvice.FPS_60_READY
-                    HardwareTier.TIER_A -> if (potatoModeEnabled) PerformanceAdvice.POTATO_BOOSTED else PerformanceAdvice.FPS_60_READY
-                    HardwareTier.TIER_B -> if (potatoModeEnabled) PerformanceAdvice.POTATO_BOOSTED else PerformanceAdvice.TURN_ON_POTATO
-                }
-                ConsolePlatform.PS3 -> when (profile.tier) {
-                    HardwareTier.TIER_S -> if (potatoModeEnabled) PerformanceAdvice.POTATO_BOOSTED else PerformanceAdvice.FPS_60_READY
-                    HardwareTier.TIER_A -> if (potatoModeEnabled) PerformanceAdvice.POTATO_BOOSTED else PerformanceAdvice.TURN_ON_POTATO
-                    HardwareTier.TIER_B -> PerformanceAdvice.BEST_VIA_STREAM
-                }
-                ConsolePlatform.PS4 -> when (profile.tier) {
-                    HardwareTier.TIER_S -> if (potatoModeEnabled) PerformanceAdvice.POTATO_BOOSTED else PerformanceAdvice.TURN_ON_POTATO
-                    else -> PerformanceAdvice.BEST_VIA_STREAM
-                }
+            TileKind.GAME_SPACE_SHOOTER,
+            TileKind.GAME_NEON_PONG,
+            TileKind.GAME_CYBER_DRIFT,
+            TileKind.GAME_NOVA_BREAKER,
+            TileKind.GAME_RETRO_ARENA -> {
+                if (potatoModeEnabled) PerformanceAdvice.POTATO_BOOSTED else PerformanceAdvice.NATIVE_60FPS
+            }
+            TileKind.BUNDLED_CARTRIDGE,
+            TileKind.LOCAL_CARTRIDGE -> PerformanceAdvice.IN_APP_VM
+            TileKind.TV_OUTPUT_ACTION -> when (profile.tier) {
+                HardwareTier.TIER_B -> if (potatoModeEnabled) PerformanceAdvice.POTATO_BOOSTED else PerformanceAdvice.BEST_VIA_STREAM
                 else -> PerformanceAdvice.FPS_60_READY
             }
+            TileKind.LOAD_CARTRIDGE_ACTION,
+            TileKind.ABOUT_CREATOR -> PerformanceAdvice.FPS_60_READY
         }
     }
 

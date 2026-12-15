@@ -285,7 +285,7 @@ private fun Stage2SystemNoticeView(onSkip: () -> Unit) {
             )
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "ConsoleS transforms your Android device into a living-room PlayStation-style hub. Take a 15-minute break every hour of play. Keep your device ventilated during high-performance PS2/PS3 emulation or enable Potato Mode for cooler, smoother sessions.",
+                text = "ConsoleS transforms your Android phone into a 100% wireless living-room console. Take a 15-minute break every hour of play, and enable Potato Mode for cooler 60fps sessions & ultra-fast 480p Wi-Fi TV broadcast.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = Color(0xFFD6E6FF),
                 textAlign = TextAlign.Center,
@@ -293,7 +293,7 @@ private fun Stage2SystemNoticeView(onSkip: () -> Unit) {
             )
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = "USB OTG storage (FAT32 / exFAT / NTFS) & S!pad Wi-Fi auto-discovery active.",
+                text = "Wireless ConsoleS TV Broadcast (:8080), Built-In Retro VM & S!pad Wi-Fi auto-discovery active.",
                 style = MaterialTheme.typography.labelMedium,
                 color = Color(0xFF8FB4E0)
             )

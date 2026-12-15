@@ -8,6 +8,7 @@ import android.os.Build
 import android.util.Base64
 import android.util.Log
 import com.example.input.ControllerInputBus
+import com.example.tv.ConsoleTvBroadcastServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -124,7 +125,7 @@ class SpadNetworkServer(private val context: Context) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                     setAttribute("udp", UDP_PORT.toString())
                     setAttribute("ws", WS_PORT.toString())
-                    setAttribute("tv", TvMirrorForegroundService.HTTP_PORT.toString())
+                    setAttribute("tv", ConsoleTvBroadcastServer.DEFAULT_PORT.toString())
                     setAttribute("creator", "CodeShubham102")
                 }
             }
@@ -158,7 +159,7 @@ class SpadNetworkServer(private val context: Context) {
             put("ip", ip)
             put("udpPort", UDP_PORT)
             put("wsPort", WS_PORT)
-            put("tvPort", TvMirrorForegroundService.HTTP_PORT)
+            put("tvPort", ConsoleTvBroadcastServer.DEFAULT_PORT)
             put("creator", "CodeShubham102")
         }.toString()
     }
@@ -279,7 +280,7 @@ class SpadNetworkServer(private val context: Context) {
                         append("HTTP/1.1 200 OK\r\n")
                         append("CACHE-CONTROL: max-age=1800\r\n")
                         append("EXT:\r\n")
-                        append("LOCATION: http://$ip:${TvMirrorForegroundService.HTTP_PORT}/\r\n")
+                        append("LOCATION: http://$ip:${ConsoleTvBroadcastServer.DEFAULT_PORT}/\r\n")
                         append("SERVER: Android/ConsoleS UPnP/1.1 S!padHost/1.0\r\n")
                         append("ST: urn:consoles:host:1\r\n")
                         append("USN: uuid:consoles-host-$ip::urn:consoles:host:1\r\n")

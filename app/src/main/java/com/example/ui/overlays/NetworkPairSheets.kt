@@ -41,7 +41,7 @@ import com.example.model.SpadControllerState
 import com.example.model.SpadPlayerSlot
 import com.example.model.TvMirrorState
 import com.example.network.SpadNetworkServer
-import com.example.network.TvMirrorForegroundService
+import com.example.tv.ConsoleTvBroadcastServer
 import com.example.ui.components.QrCodeCanvas
 import com.example.ui.theme.LocalConsolePalette
 import com.example.ui.theme.MonoFontFamily
@@ -70,7 +70,6 @@ fun SpadPairingDialog(
             horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: Scannable QR Quick-Connect Code
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 QrCodeCanvas(payload = networkStatus.qrPairingPayload, size = 152.dp)
                 Spacer(modifier = Modifier.height(8.dp))
@@ -87,7 +86,6 @@ fun SpadPairingDialog(
                 )
             }
 
-            // Right: Auto-discovery status, P1-P4 light-bar slots, and actions
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -105,14 +103,13 @@ fun SpadPairingDialog(
                 }
 
                 Text(
-                    text = "Zero IP typing: ConsoleS continuously broadcasts via NSD (_consoles._tcp.), SSDP (1900), UDP (9090), and WebSocket (8765).",
+                    text = "100% Wireless & Zero IP Typing: ConsoleS broadcasts via NSD (_consoles._tcp.), SSDP (1900), UDP (9090), and WebSocket (8765).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.textSecondary
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Protocol readiness pills
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ProtocolBadge("NSD", networkStatus.nsdRegistered)
                     ProtocolBadge("UDP :9090", networkStatus.udpListening)
@@ -122,7 +119,6 @@ fun SpadPairingDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Player 1-4 light-bar slots
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SpadPlayerSlot.entries.forEach { slot ->
                         val player = connectedPlayers.firstOrNull { it.slot == slot }
@@ -192,13 +188,14 @@ fun TvMirrorDialog(
     tvMirrorState: TvMirrorState,
     localIp: String,
     potatoModeEnabled: Boolean,
-    onStartFullScreenMirror: () -> Unit,
-    onStopMirror: () -> Unit,
+    onStartWifiTvBroadcast: () -> Unit,
+    onStopWifiTvBroadcast: () -> Unit,
+    onOpenControllerDeck: () -> Unit,
     onOpenCastSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = LocalConsolePalette.current
-    val tvUrl = tvMirrorState.streamUrl.ifBlank { "http://$localIp:${TvMirrorForegroundService.HTTP_PORT}" }
+    val tvUrl = tvMirrorState.streamUrl.ifBlank { "http://$localIp:${ConsoleTvBroadcastServer.DEFAULT_PORT}" }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -206,7 +203,7 @@ fun TvMirrorDialog(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth(0.84f)
+                .fillMaxWidth(0.86f)
                 .clip(RoundedCornerShape(22.dp))
                 .background(palette.glassSurfaceElevated)
                 .border(1.5.dp, palette.accent.copy(alpha = 0.75f), RoundedCornerShape(22.dp))
@@ -224,7 +221,7 @@ fun TvMirrorDialog(
                     color = palette.accent
                 )
                 Text(
-                    text = "Open in any Smart TV Browser",
+                    text = "Open in Smart TV Browser",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textSecondary
                 )
@@ -237,7 +234,7 @@ fun TvMirrorDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Wi-Fi Smart TV Mirroring",
+                        text = "Wireless ConsoleS-Only TV Output",
                         style = MaterialTheme.typography.headlineMedium,
                         color = palette.textPrimary
                     )
@@ -247,20 +244,28 @@ fun TvMirrorDialog(
                 }
 
                 Text(
-                    text = "Streams your full Android screen (ConsoleS hub + external emulators) over HTTP/MJPEG on port 8080 using MediaProjection.",
+                    text = "100% Wireless — No cables needed! Your TV shows ONLY ConsoleS (XMB & active game), never Android notifications, home screen, or controller buttons. Works over Wi-Fi Smart TV Browser (:8080) or Wireless Smart View.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.textSecondary
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ProtocolBadge(
-                        label = if (tvMirrorState.isRunning) "SERVER LIVE :8080" else "SERVER STOPPED",
+                        label = if (tvMirrorState.isHdmiPresentationActive) {
+                            "SMART VIEW TV ACTIVE"
+                        } else {
+                            "SMART VIEW READY"
+                        },
+                        active = tvMirrorState.isHdmiPresentationActive
+                    )
+                    ProtocolBadge(
+                        label = if (tvMirrorState.isRunning) "WI-FI TV LIVE :8080" else "WI-FI TV OFF",
                         active = tvMirrorState.isRunning
                     )
                     ProtocolBadge(
-                        label = if (potatoModeEnabled) "480p Fast (Potato)" else "720p60 Standard",
+                        label = if (potatoModeEnabled) "480p Fast (Potato)" else "720p Wireless",
                         active = true
                     )
                     if (tvMirrorState.isRunning) {
@@ -276,17 +281,17 @@ fun TvMirrorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (tvMirrorState.isRunning) {
                         Button(
-                            onClick = onStopMirror,
+                            onClick = onStopWifiTvBroadcast,
                             colors = ButtonDefaults.buttonColors(containerColor = palette.dangerCoral),
                             modifier = Modifier.testTag("stop_tv_mirror_button")
                         ) {
                             Icon(Icons.Default.Tv, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Stop TV Stream", style = MaterialTheme.typography.labelLarge)
+                            Text("Stop Wi-Fi TV", style = MaterialTheme.typography.labelLarge)
                         }
                     } else {
                         Button(
-                            onClick = onStartFullScreenMirror,
+                            onClick = onStartWifiTvBroadcast,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = palette.accent,
                                 contentColor = Color(0xFF031024)
@@ -295,8 +300,21 @@ fun TvMirrorDialog(
                         ) {
                             Icon(Icons.Default.Tv, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Start Full-Screen TV Stream", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text("Start Wi-Fi TV Broadcast", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                         }
+                    }
+
+                    Button(
+                        onClick = onOpenControllerDeck,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.successMint,
+                            contentColor = Color(0xFF02140B)
+                        ),
+                        modifier = Modifier.testTag("tv_open_controller_deck_button")
+                    ) {
+                        Icon(Icons.Default.Gamepad, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Phone Controller Deck", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     }
 
                     OutlinedButton(
@@ -305,7 +323,7 @@ fun TvMirrorDialog(
                     ) {
                         Icon(Icons.Default.Cast, contentDescription = null, modifier = Modifier.size(18.dp), tint = palette.textPrimary)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Smart View / Cast", color = palette.textPrimary, style = MaterialTheme.typography.labelLarge)
+                        Text("Wireless Smart View", color = palette.textPrimary, style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }

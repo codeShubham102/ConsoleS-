@@ -4,14 +4,31 @@ import androidx.compose.ui.graphics.Color
 
 enum class ConsolePlatform(val label: String, val shortCode: String, val folderHint: String) {
     ALL("All Games", "ALL", ""),
+    ARCADE("ConsoleS Originals", "ORIG", "ORIGINALS"),
+    CARTRIDGE("Retro Cartridges", "ROM", "ROMS"),
+    SYSTEM("Console System", "SYS", "SYSTEM"),
+    // Legacy compatibility enum values for existing caches/tests
     PS4("PS4", "PS4", "PS4"),
     PS3("PS3", "PS3", "PS3"),
     PS2("PS2", "PS2", "PS2"),
     PSP("PSP", "PSP", "PSP"),
     PS1("PS1", "PS1", "PS1"),
-    ARCADE("ConsoleS Arcade", "ARC", "ARCADE"),
-    STREAM("Wi-Fi Stream", "NET", "STREAM"),
-    SYSTEM("System", "SYS", "SYSTEM")
+    STREAM("TV Cast", "TV", "TV")
+}
+
+enum class NativeGameId(val title: String, val tagline: String) {
+    SPACE_SHOOTER("Space Retro Shooter", "60fps Starfighter Boss Waves • Rapid Fire"),
+    NEON_PONG("Neon Pong", "60fps P1 vs CPU or P2 S!pad Multiplayer"),
+    CYBER_DRIFT("Cyber Drift GT", "60fps Synthwave Highway Racer • Nitro Boost"),
+    NOVA_BREAKER("Nova Breaker", "60fps Multi-Stage Neon Brick Breaker"),
+    RETRO_ARENA("Retro Arena Blaster", "60fps Twin-Stick Top-Down Survival Shooter")
+}
+
+enum class TvOutputMode(val label: String) {
+    HANDHELD("Handheld Mode"),
+    HDMI_PRESENTATION("Wireless Smart View TV"),
+    WIFI_BROADCAST("Wi-Fi Smart TV :8080"),
+    DUAL_TV("Smart View + Wi-Fi TV")
 }
 
 enum class ConsoleThemeId(val displayName: String, val subtitle: String) {
@@ -29,17 +46,17 @@ enum class HardwareTier(
     TIER_S(
         code = "TIER S",
         title = "Flagship Snapdragon / High-End ARM64",
-        summary = "Local PS1, PSP, PS2, PS3 & Lightweight PS4 ready"
+        summary = "Full 720p60 Dedicated TV Broadcast + All Native Games & Retro VM"
     ),
     TIER_A(
         code = "TIER A",
         title = "Mid-High ARM64 Console Class",
-        summary = "Full-speed PS1/PSP/PS2 + Potato Mode PS3"
+        summary = "Smooth 60fps Native Console Pack + Dedicated TV Output Ready"
     ),
     TIER_B(
         code = "TIER B",
         title = "Standard Tablet / Phone Class",
-        summary = "Full-speed PS1/PSP + Potato Mode / Wi-Fi Stream for PS3/PS4"
+        summary = "All Built-In Games 60fps + 480p Potato Mode TV Broadcast"
     )
 }
 
@@ -59,8 +76,9 @@ enum class PerformanceAdvice(val badgeText: String, val isWarning: Boolean = fal
     FPS_60_READY("60fps Ready", false),
     TURN_ON_POTATO("Turn On Potato Mode for Best FPS", true),
     POTATO_BOOSTED("Potato Mode Active • +FPS", false),
-    BEST_VIA_STREAM("Best via Wi-Fi Stream", true),
-    NATIVE_60FPS("Native 60fps Canvas", false)
+    BEST_VIA_STREAM("480p Fast TV Ready", false),
+    NATIVE_60FPS("Built-In 60fps Native", false),
+    IN_APP_VM("Built-In Retro VM", false)
 }
 
 enum class BootStage {
@@ -73,9 +91,9 @@ enum class BootStage {
 enum class ConsoleScreen {
     HOME_XMB,
     SETTINGS,
-    SPACE_SHOOTER,
-    NEON_PONG,
-    VIRTUAL_GAMEPAD_MODE,
+    PLAYING_GAME,
+    PLAYING_CARTRIDGE,
+    CONTROLLER_DECK,
     ABOUT_CREATOR
 }
 
@@ -88,13 +106,15 @@ data class UserProfile(
 )
 
 enum class TileKind {
-    MINI_GAME_SPACE_SHOOTER,
-    MINI_GAME_NEON_PONG,
-    LOCAL_ROM,
-    WIFI_STREAM_CHIAKI,
-    WIFI_STREAM_REMOTE_PLAY,
-    WIFI_STREAM_MOONLIGHT,
-    USB_MOUNT_ACTION,
+    GAME_SPACE_SHOOTER,
+    GAME_NEON_PONG,
+    GAME_CYBER_DRIFT,
+    GAME_NOVA_BREAKER,
+    GAME_RETRO_ARENA,
+    BUNDLED_CARTRIDGE,
+    LOCAL_CARTRIDGE,
+    LOAD_CARTRIDGE_ACTION,
+    TV_OUTPUT_ACTION,
     ABOUT_CREATOR
 }
 
@@ -104,6 +124,8 @@ data class GameTileItem(
     val subtitle: String,
     val platform: ConsolePlatform,
     val kind: TileKind,
+    val nativeGameId: NativeGameId? = null,
+    val bundledCartridgeId: String? = null,
     val uriString: String? = null,
     val fileExtension: String? = null,
     val sizeBytes: Long = 0L,
@@ -154,16 +176,6 @@ object SpadButtonBit {
     const val R3 = 1 shl 16
 }
 
-data class SpadButtonMapping(
-    val crossAction: String = "Confirm / Launch / Fire",
-    val circleAction: String = "Back / Cancel / Shield",
-    val squareAction: String = "Options / Quick Menu",
-    val triangleAction: String = "Toggle Potato Mode",
-    val l1Action: String = "Previous Platform Tab",
-    val r1Action: String = "Next Platform Tab",
-    val swappedCrossCircle: Boolean = false
-)
-
 data class VirtualPadLayout(
     val visible: Boolean = false,
     val opacity: Float = 0.72f,
@@ -200,11 +212,23 @@ data class SystemNotification(
 data class TvMirrorState(
     val isRunning: Boolean = false,
     val streamUrl: String = "",
-    val resolutionLabel: String = "720p Standard",
+    val resolutionLabel: String = "720p60 Dedicated ConsoleS",
     val activeClients: Int = 0,
     val currentFps: Int = 0,
-    val isMediaProjectionActive: Boolean = false
-)
+    val hdmiDisplayName: String? = null,
+    val isHdmiPresentationActive: Boolean = false
+) {
+    val isAnyTvActive: Boolean
+        get() = isRunning || isHdmiPresentationActive
+
+    val mode: TvOutputMode
+        get() = when {
+            isHdmiPresentationActive && isRunning -> TvOutputMode.DUAL_TV
+            isHdmiPresentationActive -> TvOutputMode.HDMI_PRESENTATION
+            isRunning -> TvOutputMode.WIFI_BROADCAST
+            else -> TvOutputMode.HANDHELD
+        }
+}
 
 data class EmulatorLaunchFeedback(
     val title: String,

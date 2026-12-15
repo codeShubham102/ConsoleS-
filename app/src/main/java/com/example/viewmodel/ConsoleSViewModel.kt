@@ -1,7 +1,6 @@
 package com.example.viewmodel
 
 import android.app.Application
-import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
@@ -13,6 +12,9 @@ import com.example.audio.ConsoleSoundEngine
 import com.example.data.ConsoleDatabase
 import com.example.data.ConsolePreferencesRepository
 import com.example.data.RomRepository
+import com.example.engine.Chip8VirtualConsole
+import com.example.engine.ConsoleGameEngine
+import com.example.engine.ConsoleSceneSnapshot
 import com.example.input.ConsoleInputAction
 import com.example.input.ControllerInputBus
 import com.example.model.BootStage
@@ -23,19 +25,22 @@ import com.example.model.ConsoleThemeId
 import com.example.model.EmulatorLaunchFeedback
 import com.example.model.GameTileItem
 import com.example.model.HardwareProfile
+import com.example.model.NativeGameId
 import com.example.model.SpadControllerState
+import com.example.model.SpadPlayerSlot
 import com.example.model.SystemNotification
 import com.example.model.TileKind
 import com.example.model.TvMirrorState
 import com.example.model.UserProfile
 import com.example.model.VirtualPadLayout
 import com.example.network.SpadNetworkServer
-import com.example.network.TvMirrorForegroundService
 import com.example.system.DualScreenLauncher
 import com.example.system.EmulatorLauncher
 import com.example.system.HardwareProfiler
 import com.example.system.PotatoModeOptimizer
 import com.example.system.UsbOtgRomScanner
+import com.example.tv.ConsoleTvBroadcastServer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -45,17 +50,23 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 class ConsoleSViewModel(application: Application) : AndroidViewModel(application) {
 
+    enum class ActiveSessionKind { XMB, NATIVE_GAME, CARTRIDGE }
+
     private val appContext = application.applicationContext
     private val prefsRepo = ConsolePreferencesRepository(appContext)
     private val romRepo = RomRepository(ConsoleDatabase.getInstance(appContext).romDao())
     val soundEngine = ConsoleSoundEngine()
     val spadServer = SpadNetworkServer(appContext)
+
+    private val gameEngine = ConsoleGameEngine(soundEngine)
+    private val chip8Vm = Chip8VirtualConsole()
 
     val profiles: List<UserProfile> = listOf(
         UserProfile(id = "host", name = "Console Host", roleLabel = "Primary Living-Room User", accentHex = 0xFF00A8FF),
@@ -76,13 +87,18 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
 
     val networkStatus: StateFlow<SpadNetworkServer.HostNetworkStatus> = spadServer.status
     val connectedPlayers: StateFlow<List<SpadControllerState>> = ControllerInputBus.players
-    val tvMirrorState: StateFlow<TvMirrorState> = TvMirrorForegroundService.mirrorState
 
     private val _bootStage = MutableStateFlow(BootStage.STAGE_1_COLD_BOOT)
     val bootStage: StateFlow<BootStage> = _bootStage.asStateFlow()
 
     private val _activeScreen = MutableStateFlow(ConsoleScreen.HOME_XMB)
     val activeScreen: StateFlow<ConsoleScreen> = _activeScreen.asStateFlow()
+
+    private val _activeSessionKind = MutableStateFlow(ActiveSessionKind.XMB)
+    val activeSessionKind: StateFlow<ActiveSessionKind> = _activeSessionKind.asStateFlow()
+
+    private val _activeSessionTitle = MutableStateFlow("ConsoleS XMB")
+    val activeSessionTitle: StateFlow<String> = _activeSessionTitle.asStateFlow()
 
     private val _activeProfile = MutableStateFlow(profiles.first())
     val activeProfile: StateFlow<UserProfile> = _activeProfile.asStateFlow()
@@ -126,97 +142,169 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
     private val _externalTvDisplayName = MutableStateFlow<String?>(null)
     val externalTvDisplayName: StateFlow<String?> = _externalTvDisplayName.asStateFlow()
 
+    private val _hdmiPresentationActive = MutableStateFlow(false)
+
     private val _detectedSpadPackage = MutableStateFlow<String?>(null)
     val detectedSpadPackage: StateFlow<String?> = _detectedSpadPackage.asStateFlow()
 
-    private val _installedEmulators = MutableStateFlow(EmulatorLauncher.getInstalledEmulatorSummary(appContext))
-    val installedEmulators: StateFlow<List<Pair<String, Boolean>>> = _installedEmulators.asStateFlow()
-
-    private val baseTiles: List<GameTileItem> = listOf(
-        GameTileItem(
-            id = "arcade_space_shooter",
-            title = "Space Retro Shooter",
-            subtitle = "Built-in 60fps Canvas Arcade",
-            platform = ConsolePlatform.ARCADE,
-            kind = TileKind.MINI_GAME_SPACE_SHOOTER
-        ),
-        GameTileItem(
-            id = "arcade_neon_pong",
-            title = "Neon Pong",
-            subtitle = "Built-in 60fps P1 vs CPU / P2 S!pad",
-            platform = ConsolePlatform.ARCADE,
-            kind = TileKind.MINI_GAME_NEON_PONG
-        ),
-        GameTileItem(
-            id = "stream_chiaki",
-            title = "Chiaki Remote Play",
-            subtitle = "720p60 PS4 / PS5 Local Wi-Fi Stream",
-            platform = ConsolePlatform.PS4,
-            kind = TileKind.WIFI_STREAM_CHIAKI,
-            targetPackage = "re.chiaki.android"
-        ),
-        GameTileItem(
-            id = "stream_ps_remote",
-            title = "PS Remote Play",
-            subtitle = "Official PlayStation Wi-Fi Stream",
-            platform = ConsolePlatform.PS4,
-            kind = TileKind.WIFI_STREAM_REMOTE_PLAY,
-            targetPackage = "com.playstation.remoteplay"
-        ),
-        GameTileItem(
-            id = "stream_moonlight",
-            title = "Moonlight 60fps",
-            subtitle = "Low-Latency PC / RPCS3 / PS4 Stream",
-            platform = ConsolePlatform.PS3,
-            kind = TileKind.WIFI_STREAM_MOONLIGHT,
-            targetPackage = "com.limelight"
-        ),
-        GameTileItem(
-            id = "system_usb_mount",
-            title = "Mount USB OTG Drive",
-            subtitle = "Scan FAT32 / exFAT / NTFS ROMs",
-            platform = ConsolePlatform.SYSTEM,
-            kind = TileKind.USB_MOUNT_ACTION
-        ),
-        GameTileItem(
-            id = "system_about_creator",
-            title = "About / Creator",
-            subtitle = "Made by CodeShubham102",
-            platform = ConsolePlatform.SYSTEM,
-            kind = TileKind.ABOUT_CREATOR
+    private val _sceneSnapshot = MutableStateFlow<ConsoleSceneSnapshot>(
+        ConsoleSceneSnapshot.XmbDashboard(
+            profileName = "Console Host",
+            clockText = formatCurrentTime(),
+            filterLabel = "All Games",
+            tileTitles = emptyList(),
+            tileBadges = emptyList(),
+            tileSubtitles = emptyList(),
+            focusedIndex = 0,
+            potatoModeEnabled = false,
+            darkModeEnabled = true,
+            connectedPlayersCount = 1,
+            accentColorArgb = 0xFF00A8FF.toInt(),
+            wavePhase = 0f
         )
     )
+    val sceneSnapshot: StateFlow<ConsoleSceneSnapshot> = _sceneSnapshot.asStateFlow()
+
+    val tvBroadcastServer = ConsoleTvBroadcastServer(_sceneSnapshot)
+
+    val tvMirrorState: StateFlow<TvMirrorState> = combine(
+        tvBroadcastServer.status,
+        _hdmiPresentationActive,
+        _externalTvDisplayName
+    ) { wifi, hdmiActive, hdmiName ->
+        TvMirrorState(
+            isRunning = wifi.isRunning,
+            streamUrl = wifi.streamUrl,
+            resolutionLabel = wifi.resolutionLabel,
+            activeClients = wifi.activeClients,
+            currentFps = wifi.currentFps,
+            hdmiDisplayName = hdmiName,
+            isHdmiPresentationActive = hdmiActive
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, TvMirrorState())
+
+    /**
+     * 100% Self-Contained Built-In ConsoleS Engine Summary (Zero external emulator/Moonlight dependencies!)
+     */
+    val builtInEnginesStatus: List<Pair<String, Boolean>> = listOf(
+        "ConsoleS Native 60fps Game Engine (5 Games)" to true,
+        "Built-In CHIP-8 / Super-CHIP Retro VM" to true,
+        "Dedicated Wi-Fi Smart TV Broadcast (:8080)" to true,
+        "Wireless Smart View / Cast TV Output" to true,
+        "Built-In Full-Screen DualShock 4 Deck" to true,
+        "S!pad Wireless Controller Hub (:9090 / :8765)" to true
+    )
+
+    private val baseTiles: List<GameTileItem> = buildList {
+        // 5 Built-In ConsoleS Original 60fps Games
+        add(
+            GameTileItem(
+                id = "game_space_shooter",
+                title = NativeGameId.SPACE_SHOOTER.title,
+                subtitle = NativeGameId.SPACE_SHOOTER.tagline,
+                platform = ConsolePlatform.ARCADE,
+                kind = TileKind.GAME_SPACE_SHOOTER,
+                nativeGameId = NativeGameId.SPACE_SHOOTER
+            )
+        )
+        add(
+            GameTileItem(
+                id = "game_neon_pong",
+                title = NativeGameId.NEON_PONG.title,
+                subtitle = NativeGameId.NEON_PONG.tagline,
+                platform = ConsolePlatform.ARCADE,
+                kind = TileKind.GAME_NEON_PONG,
+                nativeGameId = NativeGameId.NEON_PONG
+            )
+        )
+        add(
+            GameTileItem(
+                id = "game_cyber_drift",
+                title = NativeGameId.CYBER_DRIFT.title,
+                subtitle = NativeGameId.CYBER_DRIFT.tagline,
+                platform = ConsolePlatform.ARCADE,
+                kind = TileKind.GAME_CYBER_DRIFT,
+                nativeGameId = NativeGameId.CYBER_DRIFT
+            )
+        )
+        add(
+            GameTileItem(
+                id = "game_nova_breaker",
+                title = NativeGameId.NOVA_BREAKER.title,
+                subtitle = NativeGameId.NOVA_BREAKER.tagline,
+                platform = ConsolePlatform.ARCADE,
+                kind = TileKind.GAME_NOVA_BREAKER,
+                nativeGameId = NativeGameId.NOVA_BREAKER
+            )
+        )
+        add(
+            GameTileItem(
+                id = "game_retro_arena",
+                title = NativeGameId.RETRO_ARENA.title,
+                subtitle = NativeGameId.RETRO_ARENA.tagline,
+                platform = ConsolePlatform.ARCADE,
+                kind = TileKind.GAME_RETRO_ARENA,
+                nativeGameId = NativeGameId.RETRO_ARENA
+            )
+        )
+        // 3 Pre-Bundled Playable Retro Cartridges (Built-In CHIP-8 VM)
+        Chip8VirtualConsole.bundledCartridges.forEach { cart ->
+            add(
+                GameTileItem(
+                    id = cart.id,
+                    title = cart.title,
+                    subtitle = cart.subtitle,
+                    platform = ConsolePlatform.CARTRIDGE,
+                    kind = TileKind.BUNDLED_CARTRIDGE,
+                    bundledCartridgeId = cart.id
+                )
+            )
+        }
+        // Self-Contained Wireless System Tiles
+        add(
+            GameTileItem(
+                id = "system_load_cartridge",
+                title = "Load Retro Cartridge (.ch8)",
+                subtitle = "Play local phone CHIP-8 / Super-CHIP ROMs",
+                platform = ConsolePlatform.SYSTEM,
+                kind = TileKind.LOAD_CARTRIDGE_ACTION
+            )
+        )
+        add(
+            GameTileItem(
+                id = "system_tv_output",
+                title = "Wireless TV Output",
+                subtitle = "ConsoleS-Only Wi-Fi :8080 & Smart View Cast",
+                platform = ConsolePlatform.SYSTEM,
+                kind = TileKind.TV_OUTPUT_ACTION
+            )
+        )
+        add(
+            GameTileItem(
+                id = "system_about_creator",
+                title = "About / Creator",
+                subtitle = "Made by CodeShubham102",
+                platform = ConsolePlatform.SYSTEM,
+                kind = TileKind.ABOUT_CREATOR
+            )
+        )
+    }
 
     val visibleTiles: StateFlow<List<GameTileItem>> = combine(cachedRoms, _selectedFilter) { roms, filter ->
-        val merged = buildList {
-            // Built-in mini-games always lead "All Games"
-            if (filter == ConsolePlatform.ALL) {
-                add(baseTiles[0])
-                add(baseTiles[1])
-            }
-            // Scanned USB OTG ROMs filtered by generation
-            val matchingRoms = if (filter == ConsolePlatform.ALL) roms else roms.filter { it.platform == filter }
-            addAll(matchingRoms)
-
-            // Wi-Fi Streamers for PS4/PS3 or All
-            if (filter == ConsolePlatform.ALL || filter == ConsolePlatform.PS4) {
-                add(baseTiles[2])
-                add(baseTiles[3])
-            }
-            if (filter == ConsolePlatform.ALL || filter == ConsolePlatform.PS3) {
-                add(baseTiles[4])
-            }
-
-            // USB Mount & Creator Hub tiles always reachable
-            add(baseTiles[5])
-            if (filter == ConsolePlatform.ALL) {
-                add(baseTiles[6])
-            }
+        val originals = baseTiles.filter { it.platform == ConsolePlatform.ARCADE }
+        val bundledCarts = baseTiles.filter { it.kind == TileKind.BUNDLED_CARTRIDGE }
+        val systemTiles = baseTiles.filter { it.platform == ConsolePlatform.SYSTEM }
+        when (filter) {
+            ConsolePlatform.ALL -> originals + bundledCarts + roms + systemTiles
+            ConsolePlatform.ARCADE -> originals
+            ConsolePlatform.CARTRIDGE -> bundledCarts + roms + listOf(systemTiles.first())
+            ConsolePlatform.SYSTEM -> systemTiles
+            else -> originals + bundledCarts + roms + systemTiles
         }
-        merged
     }.stateIn(viewModelScope, SharingStarted.Eagerly, baseTiles)
 
     private var bootSkipped = false
+    private var xmbWavePhase = 0f
 
     init {
         soundEngine.warmUpAsync {
@@ -228,7 +316,72 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
         observeSettingsSync()
         observeControllerEvents()
         startTelemetryClockLoop()
+        startUnified60FpsEngineLoop()
         startCinematicBootSequence()
+    }
+
+    private fun startUnified60FpsEngineLoop() {
+        viewModelScope.launch {
+            var lastNs = System.nanoTime()
+            var lastCartBeepMs = 0L
+            while (true) {
+                val nowNs = System.nanoTime()
+                val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0.008f, 0.05f)
+                lastNs = nowNs
+
+                val s = settings.value
+                val primary = ControllerInputBus.latestPrimaryState.value
+                val p2 = ControllerInputBus.players.value.firstOrNull { it.slot == SpadPlayerSlot.P2 }
+
+                when (_activeSessionKind.value) {
+                    ActiveSessionKind.NATIVE_GAME -> {
+                        _sceneSnapshot.value = gameEngine.step(dt, primary, p2)
+                    }
+                    ActiveSessionKind.CARTRIDGE -> {
+                        chip8Vm.applyGamepadInput(primary.buttonsMask, primary.lx, primary.ly)
+                        val beep = chip8Vm.stepFrame(cyclesPerFrame = 12)
+                        if (beep) {
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastCartBeepMs >= 120L) {
+                                lastCartBeepMs = nowMs
+                                soundEngine.play(ConsoleSoundEngine.SoundCue.ARCADE_PONG_HIT, isGameplaySfx = true)
+                            }
+                        }
+                        _sceneSnapshot.value = ConsoleSceneSnapshot.RetroCartridgeFrame(chip8Vm.snapshot())
+                    }
+                    ActiveSessionKind.XMB -> {
+                        if (!s.potatoModeEnabled) {
+                            xmbWavePhase = (xmbWavePhase + dt * 1.4f) % 62.83f
+                        }
+                        val tiles = visibleTiles.value
+                        val accentArgb = when (s.themeId) {
+                            ConsoleThemeId.FLOW_BLUE -> 0xFF00A8FF.toInt()
+                            ConsoleThemeId.ANNIVERSARY_GREY -> 0xFFCBD5E1.toInt()
+                            ConsoleThemeId.MIDNIGHT_GOLD -> 0xFFFFB830.toInt()
+                            ConsoleThemeId.CYBERPUNK_CRIMSON -> 0xFFFF3B5C.toInt()
+                        }
+                        _sceneSnapshot.value = ConsoleSceneSnapshot.XmbDashboard(
+                            profileName = _activeProfile.value.name,
+                            clockText = _clockText.value,
+                            filterLabel = _selectedFilter.value.label,
+                            tileTitles = tiles.map { it.title },
+                            tileBadges = tiles.map { it.platform.shortCode },
+                            tileSubtitles = tiles.map { it.subtitle },
+                            focusedIndex = _focusedTileIndex.value,
+                            potatoModeEnabled = s.potatoModeEnabled,
+                            darkModeEnabled = s.darkModeEnabled,
+                            connectedPlayersCount = connectedPlayers.value.size.coerceAtLeast(1),
+                            accentColorArgb = accentArgb,
+                            wavePhase = xmbWavePhase
+                        )
+                    }
+                }
+
+                // 60Hz during active gameplay, 30Hz idle on XMB to save phone battery
+                val delayMs = if (_activeSessionKind.value == ActiveSessionKind.XMB) 33L else 16L
+                delay(delayMs)
+            }
+        }
     }
 
     private fun observeSettingsSync() {
@@ -238,6 +391,7 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
                 soundEngine.masterVolume = s.soundVolume
                 ControllerInputBus.swapCrossCircle = s.swappedCrossCircle
                 _detectedSpadPackage.value = EmulatorLauncher.detectInstalledSpadPackage(appContext, s.spadPackageOverride)
+                tvBroadcastServer.updatePotatoMode(s.potatoModeEnabled)
             }
         }
     }
@@ -298,9 +452,11 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
                 _clockText.value = formatCurrentTime()
                 _availableRamMb.value = HardwareProfiler.readAvailableRamMb(appContext)
                 _batteryPercent.value = HardwareProfiler.readBatteryPercent(appContext)
-                val extDisplay = DualScreenLauncher.findExternalTvDisplay(appContext)
-                _externalTvDisplayName.value = extDisplay?.name?.takeIf { it.isNotBlank() }
-                    ?: if (extDisplay != null) "External Display #${extDisplay.displayId}" else null
+                if (!_hdmiPresentationActive.value) {
+                    val extDisplay = DualScreenLauncher.findExternalTvDisplay(appContext)
+                    _externalTvDisplayName.value = extDisplay?.name?.takeIf { it.isNotBlank() }
+                        ?: if (extDisplay != null) "External Display #${extDisplay.displayId}" else null
+                }
                 delay(5000L)
             }
         }
@@ -316,9 +472,6 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
                         subtitle = "${evt.deviceName} paired automatically",
                         accentHex = 0xFF00A8FF
                     )
-                    if (_bootStage.value == BootStage.STAGE_3_PROFILE_LOGIN) {
-                        soundEngine.play(ConsoleSoundEngine.SoundCue.PROFILE_LOGIN_CHIME)
-                    }
                 } else {
                     postNotification(
                         title = "${evt.slot.label} Controller Disconnected",
@@ -339,7 +492,6 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
     private fun handleControllerAction(action: ConsoleInputAction) {
         if (action is ConsoleInputAction.LiveAxis) return
 
-        // Boot screens controller navigation
         when (_bootStage.value) {
             BootStage.STAGE_1_COLD_BOOT, BootStage.STAGE_2_SYSTEM_NOTICE -> {
                 if (action == ConsoleInputAction.Confirm || action == ConsoleInputAction.Home) skipBoot()
@@ -351,11 +503,7 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
                     ConsoleInputAction.NavRight, ConsoleInputAction.NavDown -> focusBootProfile(_bootFocusedProfileIdx.value + 1)
                     ConsoleInputAction.Confirm -> {
                         val idx = _bootFocusedProfileIdx.value
-                        if (idx < profiles.size) {
-                            selectProfile(profiles[idx])
-                        } else {
-                            openSpadDialog()
-                        }
+                        if (idx < profiles.size) selectProfile(profiles[idx]) else openSpadDialog()
                     }
                     ConsoleInputAction.Back -> if (_showSpadDialog.value) closeSpadDialog()
                     else -> Unit
@@ -365,20 +513,42 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
             BootStage.HOME_READY -> Unit
         }
 
-        // PS Home button returns cleanly to XMB from any screen, mini-game, or dialog
+        // PS Home returns to XMB (keeps TV Controller Deck active if user is in TV Deck mode!)
         if (action == ConsoleInputAction.Home) {
             _showSpadDialog.value = false
             _showTvMirrorDialog.value = false
             _showSpadRequiredModal.value = false
             _launchFeedback.value = null
-            if (_activeScreen.value != ConsoleScreen.HOME_XMB) {
+            if (_activeScreen.value == ConsoleScreen.CONTROLLER_DECK && _activeSessionKind.value != ActiveSessionKind.XMB) {
+                exitActiveGameToXmb(keepControllerDeck = true)
+            } else {
                 navigateHome()
             }
             return
         }
 
-        // Inside built-in mini-games, let the game screen handle Pause/Confirm/Back itself
-        if (_activeScreen.value == ConsoleScreen.SPACE_SHOOTER || _activeScreen.value == ConsoleScreen.NEON_PONG) {
+        // Gameplay actions when running a Built-In Native Game (either handheld or from TV Controller Deck!)
+        if (_activeSessionKind.value == ActiveSessionKind.NATIVE_GAME) {
+            when (action) {
+                ConsoleInputAction.OpenQuickMenu -> gameEngine.togglePause()
+                ConsoleInputAction.Confirm -> gameEngine.handleConfirmAction()
+                ConsoleInputAction.Back -> {
+                    exitActiveGameToXmb(keepControllerDeck = _activeScreen.value == ConsoleScreen.CONTROLLER_DECK)
+                }
+                else -> Unit
+            }
+            return
+        }
+
+        // Gameplay actions when running a Built-In Retro Cartridge
+        if (_activeSessionKind.value == ActiveSessionKind.CARTRIDGE) {
+            when (action) {
+                ConsoleInputAction.OpenQuickMenu -> toggleCartridgePause()
+                ConsoleInputAction.Back -> {
+                    exitActiveGameToXmb(keepControllerDeck = _activeScreen.value == ConsoleScreen.CONTROLLER_DECK)
+                }
+                else -> Unit
+            }
             return
         }
 
@@ -394,13 +564,13 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
-        // Dismiss feedback modal on Confirm as well
         if (_launchFeedback.value != null && action == ConsoleInputAction.Confirm) {
             dismissLaunchFeedback()
             return
         }
 
-        if (_activeScreen.value != ConsoleScreen.HOME_XMB) return
+        // Allow navigating XMB on TV directly from either HOME_XMB or CONTROLLER_DECK!
+        if (_activeScreen.value != ConsoleScreen.HOME_XMB && _activeScreen.value != ConsoleScreen.CONTROLLER_DECK) return
 
         when (action) {
             ConsoleInputAction.NavLeft -> focusXmbTile(_focusedTileIndex.value - 1)
@@ -428,8 +598,10 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
 
     private fun cycleFilterTab(delta: Int) {
         val tabs = listOf(
-            ConsolePlatform.ALL, ConsolePlatform.PS4, ConsolePlatform.PS3,
-            ConsolePlatform.PS2, ConsolePlatform.PSP, ConsolePlatform.PS1
+            ConsolePlatform.ALL,
+            ConsolePlatform.ARCADE,
+            ConsolePlatform.CARTRIDGE,
+            ConsolePlatform.SYSTEM
         )
         val cur = tabs.indexOf(_selectedFilter.value).coerceAtLeast(0)
         val next = (cur + delta + tabs.size) % tabs.size
@@ -445,97 +617,206 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun launchTile(item: GameTileItem, onRequestMountUsb: (() -> Unit)? = null) {
+    fun launchTile(
+        item: GameTileItem,
+        onRequestPickCartridge: (() -> Unit)? = null
+    ) {
         soundEngine.play(ConsoleSoundEngine.SoundCue.CONFIRM_BELL)
         triggerHaptic()
 
         when (item.kind) {
-            TileKind.MINI_GAME_SPACE_SHOOTER -> {
-                soundEngine.suspendedForPotatoGameplay = settings.value.potatoModeEnabled
-                _activeScreen.value = ConsoleScreen.SPACE_SHOOTER
+            TileKind.GAME_SPACE_SHOOTER,
+            TileKind.GAME_NEON_PONG,
+            TileKind.GAME_CYBER_DRIFT,
+            TileKind.GAME_NOVA_BREAKER,
+            TileKind.GAME_RETRO_ARENA -> {
+                val gameId = item.nativeGameId ?: NativeGameId.SPACE_SHOOTER
+                startNativeGame(gameId)
             }
-            TileKind.MINI_GAME_NEON_PONG -> {
-                soundEngine.suspendedForPotatoGameplay = settings.value.potatoModeEnabled
-                _activeScreen.value = ConsoleScreen.NEON_PONG
+            TileKind.BUNDLED_CARTRIDGE -> {
+                val cart = Chip8VirtualConsole.bundledCartridges.firstOrNull { it.id == item.bundledCartridgeId }
+                    ?: Chip8VirtualConsole.bundledCartridges.first()
+                startBundledCartridge(cart)
+            }
+            TileKind.LOCAL_CARTRIDGE -> {
+                val uriStr = item.uriString
+                if (uriStr != null) {
+                    launchLocalCartridgeFromUri(item.title, Uri.parse(uriStr))
+                } else {
+                    postNotification("Cartridge Missing", "Reload the .ch8 cartridge file from storage", 0xFFFFB830)
+                }
+            }
+            TileKind.LOAD_CARTRIDGE_ACTION -> {
+                onRequestPickCartridge?.invoke()
+            }
+            TileKind.TV_OUTPUT_ACTION -> {
+                openTvMirrorDialog()
             }
             TileKind.ABOUT_CREATOR -> {
                 _activeScreen.value = ConsoleScreen.ABOUT_CREATOR
             }
-            TileKind.USB_MOUNT_ACTION -> {
-                onRequestMountUsb?.invoke()
+        }
+    }
+
+    private fun startNativeGame(gameId: NativeGameId) {
+        soundEngine.suspendedForPotatoGameplay = settings.value.potatoModeEnabled
+        gameEngine.startGame(gameId)
+        _activeSessionKind.value = ActiveSessionKind.NATIVE_GAME
+        _activeSessionTitle.value = gameId.title
+
+        // When Dedicated TV Output is active, automatically turn the phone into the Controller Deck (or open S!pad if configured)
+        if (tvMirrorState.value.isAnyTvActive) {
+            _activeScreen.value = ConsoleScreen.CONTROLLER_DECK
+            if (settings.value.autoLaunchLocalSpadOnCast && _detectedSpadPackage.value != null) {
+                launchSpadCompanionApp()
             }
-            TileKind.WIFI_STREAM_CHIAKI -> {
-                val fb = EmulatorLauncher.launchStreamApp(
-                    context = appContext,
-                    packageName = "re.chiaki.android",
-                    displayName = "Chiaki",
-                    autoLaunchLocalSpadOnCast = settings.value.autoLaunchLocalSpadOnCast,
-                    spadPackageOverride = settings.value.spadPackageOverride,
-                    scope = viewModelScope
-                )
-                if (fb.isError) _launchFeedback.value = fb else postNotification(fb.title, fb.message)
+        } else {
+            _activeScreen.value = ConsoleScreen.PLAYING_GAME
+        }
+    }
+
+    private fun startBundledCartridge(cart: Chip8VirtualConsole.BundledCartridge) {
+        soundEngine.suspendedForPotatoGameplay = settings.value.potatoModeEnabled
+        chip8Vm.loadRom(cart.title, cart.romBytes, cart.controlsHint)
+        _activeSessionKind.value = ActiveSessionKind.CARTRIDGE
+        _activeSessionTitle.value = cart.title
+        _activeScreen.value = if (tvMirrorState.value.isAnyTvActive) {
+            ConsoleScreen.CONTROLLER_DECK
+        } else {
+            ConsoleScreen.PLAYING_CARTRIDGE
+        }
+    }
+
+    private fun launchLocalCartridgeFromUri(title: String, uri: Uri) {
+        viewModelScope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching {
+                    appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                }.getOrNull()
             }
-            TileKind.WIFI_STREAM_REMOTE_PLAY -> {
-                val fb = EmulatorLauncher.launchStreamApp(
-                    context = appContext,
-                    packageName = "com.playstation.remoteplay",
-                    displayName = "PS Remote Play",
-                    autoLaunchLocalSpadOnCast = settings.value.autoLaunchLocalSpadOnCast,
-                    spadPackageOverride = settings.value.spadPackageOverride,
-                    scope = viewModelScope
-                )
-                if (fb.isError) _launchFeedback.value = fb else postNotification(fb.title, fb.message)
+            if (bytes == null || bytes.isEmpty()) {
+                postNotification("Unable to Read Cartridge", "Re-select $title from storage", 0xFFFF3B5C)
+                return@launch
             }
-            TileKind.WIFI_STREAM_MOONLIGHT -> {
-                val fb = EmulatorLauncher.launchStreamApp(
-                    context = appContext,
-                    packageName = "com.limelight",
-                    displayName = "Moonlight",
-                    autoLaunchLocalSpadOnCast = settings.value.autoLaunchLocalSpadOnCast,
-                    spadPackageOverride = settings.value.spadPackageOverride,
-                    scope = viewModelScope
-                )
-                if (fb.isError) _launchFeedback.value = fb else postNotification(fb.title, fb.message)
+            val loaded = chip8Vm.loadRom(title, bytes)
+            if (!loaded) {
+                postNotification("Unsupported Cartridge Size", "$title exceeds 3.5 KB CHIP-8/Super-CHIP memory", 0xFFFFB830)
+                return@launch
             }
-            TileKind.LOCAL_ROM -> {
-                val s = settings.value
-                soundEngine.suspendedForPotatoGameplay = s.potatoModeEnabled
-                val fb = EmulatorLauncher.launchRom(
-                    context = appContext,
-                    item = item,
-                    potatoModeEnabled = s.potatoModeEnabled,
-                    autoStreamHeavyInPotato = s.autoStreamHeavyInPotato,
-                    hardwareProfile = _hardwareProfile.value,
-                    autoLaunchLocalSpadOnCast = s.autoLaunchLocalSpadOnCast,
-                    spadPackageOverride = s.spadPackageOverride,
-                    scope = viewModelScope
-                )
-                item.uriString?.let { uri ->
-                    viewModelScope.launch { romRepo.markPlayed(uri) }
-                }
-                if (fb.isError) {
-                    soundEngine.suspendedForPotatoGameplay = false
-                    _launchFeedback.value = fb
-                } else {
-                    postNotification(fb.title, fb.message, if (s.potatoModeEnabled) 0xFFB8FF3B else 0xFF00A8FF)
-                }
+            romRepo.markPlayed(uri.toString())
+            soundEngine.suspendedForPotatoGameplay = settings.value.potatoModeEnabled
+            _activeSessionKind.value = ActiveSessionKind.CARTRIDGE
+            _activeSessionTitle.value = title
+            _activeScreen.value = if (tvMirrorState.value.isAnyTvActive) {
+                ConsoleScreen.CONTROLLER_DECK
+            } else {
+                ConsoleScreen.PLAYING_CARTRIDGE
             }
         }
+    }
+
+    // Native game controls
+    fun applyGameTouchDrag(dxNorm: Float, dyNorm: Float) = gameEngine.applyTouchDrag(dxNorm, dyNorm)
+    fun toggleGamePause() = gameEngine.togglePause()
+    fun restartActiveGame() = gameEngine.resetActiveGame()
+
+    // Retro Cartridge VM controls
+    fun toggleCartridgeCrt() {
+        chip8Vm.crtScanlines = !chip8Vm.crtScanlines
+        soundEngine.play(ConsoleSoundEngine.SoundCue.NAV_FOCUS_TICK)
+    }
+
+    fun saveCartridgeState() {
+        if (chip8Vm.saveState()) {
+            soundEngine.play(ConsoleSoundEngine.SoundCue.CONFIRM_BELL)
+            postNotification("State Saved", "Instant slot saved for ${_activeSessionTitle.value}", 0xFF2EE59D)
+        }
+    }
+
+    fun loadCartridgeState() {
+        if (chip8Vm.loadState()) {
+            soundEngine.play(ConsoleSoundEngine.SoundCue.CONFIRM_BELL)
+            postNotification("State Restored", "Resumed saved slot for ${_activeSessionTitle.value}", 0xFF00A8FF)
+        }
+    }
+
+    fun resetCartridge() {
+        chip8Vm.reset()
+        soundEngine.play(ConsoleSoundEngine.SoundCue.NAV_FOCUS_TICK)
+    }
+
+    fun toggleCartridgePause() {
+        chip8Vm.isPaused = !chip8Vm.isPaused
+    }
+
+    // Dedicated TV Output Controls (Zero MediaProjection permissions!)
+    fun startTvBroadcast() {
+        tvBroadcastServer.start(settings.value.potatoModeEnabled)
+        soundEngine.play(ConsoleSoundEngine.SoundCue.SYSTEM_NOTIFICATION)
+        val url = tvBroadcastServer.status.value.streamUrl.ifBlank { "http://${networkStatus.value.localIp}:8080" }
+        postNotification(
+            title = "ConsoleS-Only TV Broadcast LIVE",
+            subtitle = "Open $url on your Smart TV browser — TV shows ONLY ConsoleS",
+            accentHex = 0xFF2EE59D
+        )
+    }
+
+    fun stopTvBroadcast() {
+        tvBroadcastServer.stop()
+        soundEngine.play(ConsoleSoundEngine.SoundCue.BACK_CANCEL)
+        postNotification("Wi-Fi TV Broadcast Stopped", "Port 8080 closed cleanly")
+    }
+
+    fun onHdmiPresentationChanged(isActive: Boolean, displayName: String?) {
+        val wasActive = _hdmiPresentationActive.value
+        _hdmiPresentationActive.value = isActive
+        _externalTvDisplayName.value = displayName
+        if (isActive && !wasActive) {
+            soundEngine.play(ConsoleSoundEngine.SoundCue.SYSTEM_NOTIFICATION)
+            postNotification(
+                title = "Wireless Smart View TV Active",
+                subtitle = "${displayName ?: "Wireless TV"} now displays ONLY ConsoleS",
+                accentHex = 0xFF2EE59D
+            )
+        }
+    }
+
+    fun openControllerDeck() {
+        _showSpadDialog.value = false
+        _showTvMirrorDialog.value = false
+        soundEngine.play(ConsoleSoundEngine.SoundCue.CONFIRM_BELL)
+        _activeScreen.value = ConsoleScreen.CONTROLLER_DECK
+    }
+
+    fun returnToHandheldViewport() {
+        soundEngine.play(ConsoleSoundEngine.SoundCue.NAV_FOCUS_TICK)
+        _activeScreen.value = when (_activeSessionKind.value) {
+            ActiveSessionKind.NATIVE_GAME -> ConsoleScreen.PLAYING_GAME
+            ActiveSessionKind.CARTRIDGE -> ConsoleScreen.PLAYING_CARTRIDGE
+            ActiveSessionKind.XMB -> ConsoleScreen.HOME_XMB
+        }
+    }
+
+    fun exitActiveGameToXmb(keepControllerDeck: Boolean = false) {
+        soundEngine.suspendedForPotatoGameplay = false
+        soundEngine.play(ConsoleSoundEngine.SoundCue.BACK_CANCEL)
+        _activeSessionKind.value = ActiveSessionKind.XMB
+        _activeSessionTitle.value = "ConsoleS XMB"
+        _activeScreen.value = if (keepControllerDeck) ConsoleScreen.CONTROLLER_DECK else ConsoleScreen.HOME_XMB
     }
 
     fun togglePotatoMode() {
         val next = !settings.value.potatoModeEnabled
         viewModelScope.launch {
             prefsRepo.setPotatoMode(next)
+            tvBroadcastServer.updatePotatoMode(next)
             if (next) {
                 soundEngine.play(ConsoleSoundEngine.SoundCue.POTATO_ENGAGE)
                 val freed = PotatoModeOptimizer.purgeUiMemoryForGameplay(appContext)
-                PotatoModeOptimizer.exportUltraLowConfig(appContext, ConsolePlatform.PS3)
-                PotatoModeOptimizer.exportUltraLowConfig(appContext, ConsolePlatform.PS2)
                 _availableRamMb.value = HardwareProfiler.readAvailableRamMb(appContext)
                 postNotification(
                     title = "POTATO MODE ENGAGED",
-                    subtitle = "Waves paused • 50% res profiles exported • +${freed}MB trimmed",
+                    subtitle = "Waves paused • 480p Fast TV broadcast • +${freed}MB trimmed",
                     accentHex = 0xFFB8FF3B
                 )
             } else {
@@ -543,17 +824,9 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
                 soundEngine.suspendedForPotatoGameplay = false
                 postNotification(
                     title = "Potato Mode Disabled",
-                    subtitle = "60fps PS4 Flow waves & full visual quality restored",
+                    subtitle = "720p Dedicated TV & full 60fps Flow waves restored",
                     accentHex = 0xFF00A8FF
                 )
-            }
-            // Notify TV mirror service if running so stream swaps 480p/720p live
-            if (tvMirrorState.value.isRunning) {
-                val updateIntent = Intent(appContext, TvMirrorForegroundService::class.java).apply {
-                    action = TvMirrorForegroundService.ACTION_UPDATE_POTATO
-                    putExtra(TvMirrorForegroundService.EXTRA_POTATO_MODE, next)
-                }
-                runCatching { appContext.startService(updateIntent) }
             }
         }
         triggerHaptic()
@@ -564,13 +837,12 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun exportAllPotatoConfigs() {
-        val ps3 = PotatoModeOptimizer.exportUltraLowConfig(appContext, ConsolePlatform.PS3)
-        PotatoModeOptimizer.exportUltraLowConfig(appContext, ConsolePlatform.PS2)
-        PotatoModeOptimizer.exportUltraLowConfig(appContext, ConsolePlatform.PSP)
+        val freed = PotatoModeOptimizer.purgeUiMemoryForGameplay(appContext)
+        _availableRamMb.value = HardwareProfiler.readAvailableRamMb(appContext)
         soundEngine.play(ConsoleSoundEngine.SoundCue.SYSTEM_NOTIFICATION)
         postNotification(
-            title = "Potato Mode Profiles Exported",
-            subtitle = ps3?.parent ?: "Saved ultra-low configs for PS3/PS2/PSP",
+            title = "ConsoleS Memory Trimmed",
+            subtitle = "Optimized RAM (+${freed}MB) & locked 60fps frame pacing",
             accentHex = 0xFFB8FF3B
         )
     }
@@ -580,9 +852,7 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepo.setTheme(themeId) }
     }
 
-    fun toggleDarkMode() {
-        setDarkMode(!settings.value.darkModeEnabled)
-    }
+    fun toggleDarkMode() = setDarkMode(!settings.value.darkModeEnabled)
 
     fun setDarkMode(enabled: Boolean) {
         soundEngine.play(ConsoleSoundEngine.SoundCue.NAV_FOCUS_TICK)
@@ -661,7 +931,7 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
             soundEngine.play(ConsoleSoundEngine.SoundCue.SYSTEM_NOTIFICATION)
             viewModelScope.launch { prefsRepo.setAutoLaunchLocalSpadOnCast(true) }
             postNotification(
-                title = "Dual-Screen TV Mode Ready",
+                title = "Auto-S!pad on TV Enabled",
                 subtitle = "Using $detected on 127.0.0.1:9090",
                 accentHex = 0xFF2EE59D
             )
@@ -692,16 +962,30 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepo.saveVirtualPadLayout(layout) }
     }
 
+    fun onSingleCartridgePicked(documentUri: Uri) {
+        viewModelScope.launch {
+            val entity = UsbOtgRomScanner.loadSingleCartridge(appContext, documentUri)
+            if (entity != null) {
+                romRepo.upsertSingle(entity)
+                soundEngine.play(ConsoleSoundEngine.SoundCue.SYSTEM_NOTIFICATION)
+                postNotification("Cartridge Added", "Launching ${entity.title} in Built-In Retro VM", 0xFF2EE59D)
+                launchLocalCartridgeFromUri(entity.title, documentUri)
+            } else {
+                postNotification("Invalid Cartridge", "Choose a .ch8, .c8, .sc8, or .rom file", 0xFFFFB830)
+            }
+        }
+    }
+
     fun onUsbTreeMounted(treeUri: Uri) {
         viewModelScope.launch {
-            postNotification("Scanning USB OTG Drive...", "Indexing /PS1, /PS2, /PSP, /PS3, /PS4 folders")
+            postNotification("Scanning Retro Cartridges...", "Indexing .ch8, .c8, .sc8, and .rom files")
             val result = UsbOtgRomScanner.scanTreeUri(appContext, treeUri)
             romRepo.replaceForTree(treeUri.toString(), result.roms)
             prefsRepo.addMountedUsbUri(treeUri.toString(), result.volumeLabel)
             soundEngine.play(ConsoleSoundEngine.SoundCue.SYSTEM_NOTIFICATION)
             postNotification(
-                title = "USB OTG Mounted • ${result.volumeLabel}",
-                subtitle = "${result.roms.size} PlayStation ROMs added to unified XMB library",
+                title = "Cartridge Folder Mounted • ${result.volumeLabel}",
+                subtitle = "${result.roms.size} playable cartridges added to Retro ROMs",
                 accentHex = 0xFF2EE59D
             )
         }
@@ -711,7 +995,7 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             romRepo.clearAll()
             prefsRepo.clearMountedUsbUris()
-            postNotification("ROM Cache Cleared", "Mount a USB OTG drive anytime to re-index")
+            postNotification("Cartridge Cache Cleared", "Built-in cartridges remain playable offline")
         }
     }
 
@@ -736,7 +1020,7 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
         soundEngine.play(ConsoleSoundEngine.SoundCue.CONFIRM_BELL)
         val ok = EmulatorLauncher.openCastSettings(appContext)
         if (!ok) {
-            postNotification("Cast Settings", "Open Android Settings > Connected Devices > Cast")
+            postNotification("Display Settings", "Open Android Settings > Connected Devices > Smart View / Cast")
         }
     }
 
@@ -746,20 +1030,15 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
 
     fun openSettings() {
         soundEngine.play(ConsoleSoundEngine.SoundCue.CONFIRM_BELL)
-        _installedEmulators.value = EmulatorLauncher.getInstalledEmulatorSummary(appContext)
         refreshSpadDetection()
         _activeScreen.value = ConsoleScreen.SETTINGS
-    }
-
-    fun openFullScreenVirtualGamepad() {
-        _showSpadDialog.value = false
-        soundEngine.play(ConsoleSoundEngine.SoundCue.CONFIRM_BELL)
-        _activeScreen.value = ConsoleScreen.VIRTUAL_GAMEPAD_MODE
     }
 
     fun navigateHome() {
         soundEngine.suspendedForPotatoGameplay = false
         soundEngine.play(ConsoleSoundEngine.SoundCue.BACK_CANCEL)
+        _activeSessionKind.value = ActiveSessionKind.XMB
+        _activeSessionTitle.value = "ConsoleS XMB"
         _activeScreen.value = ConsoleScreen.HOME_XMB
     }
 
@@ -826,6 +1105,7 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun onCleared() {
+        tvBroadcastServer.stop()
         spadServer.stop()
         soundEngine.release()
         super.onCleared()

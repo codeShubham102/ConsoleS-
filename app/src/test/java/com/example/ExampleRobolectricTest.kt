@@ -6,6 +6,7 @@ import com.example.model.ConsolePlatform
 import com.example.model.GameTileItem
 import com.example.model.HardwareProfile
 import com.example.model.HardwareTier
+import com.example.model.NativeGameId
 import com.example.model.PerformanceAdvice
 import com.example.model.TileKind
 import com.example.system.DualScreenLauncher
@@ -33,33 +34,46 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `hardware profiler inspects device and computes potato advice`() {
+    fun `hardware profiler inspects device and computes self-contained console advice`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val profile = HardwareProfiler.inspect(context)
         assertTrue(profile.cpuCores >= 2)
         assertTrue(profile.totalRamMb >= 1024)
 
-        val ps3Rom = GameTileItem(
-            id = "test_ps3",
-            title = "Test PS3 Title",
-            subtitle = "PS3",
-            platform = ConsolePlatform.PS3,
-            kind = TileKind.LOCAL_ROM,
-            uriString = "content://test/ps3.iso"
+        val nativeGame = GameTileItem(
+            id = "game_cyber_drift",
+            title = "Cyber Drift GT",
+            subtitle = "60fps Racer",
+            platform = ConsolePlatform.ARCADE,
+            kind = TileKind.GAME_CYBER_DRIFT,
+            nativeGameId = NativeGameId.CYBER_DRIFT
+        )
+        val cartridge = GameTileItem(
+            id = "cart_star_dodge",
+            title = "Star Dodge 8-Bit",
+            subtitle = "CHIP-8",
+            platform = ConsolePlatform.CARTRIDGE,
+            kind = TileKind.BUNDLED_CARTRIDGE,
+            bundledCartridgeId = "cart_star_dodge"
         )
         val tierA = HardwareProfile(tier = HardwareTier.TIER_A)
+
         assertEquals(
-            PerformanceAdvice.TURN_ON_POTATO,
-            HardwareProfiler.adviceFor(ps3Rom, tierA, potatoModeEnabled = false)
+            PerformanceAdvice.NATIVE_60FPS,
+            HardwareProfiler.adviceFor(nativeGame, tierA, potatoModeEnabled = false)
         )
         assertEquals(
             PerformanceAdvice.POTATO_BOOSTED,
-            HardwareProfiler.adviceFor(ps3Rom, tierA, potatoModeEnabled = true)
+            HardwareProfiler.adviceFor(nativeGame, tierA, potatoModeEnabled = true)
+        )
+        assertEquals(
+            PerformanceAdvice.IN_APP_VM,
+            HardwareProfiler.adviceFor(cartridge, tierA, potatoModeEnabled = false)
         )
     }
 
     @Test
-    fun `potato mode exports ultra-low PS3 PS2 and PSP profiles`() {
+    fun `potato mode exports ultra-low profiles cleanly`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val ps3File = PotatoModeOptimizer.exportUltraLowConfig(context, ConsolePlatform.PS3)
         val ps2File = PotatoModeOptimizer.exportUltraLowConfig(context, ConsolePlatform.PS2)
@@ -84,7 +98,6 @@ class ExampleRobolectricTest {
     fun `controller input bus decodes JSON event stick and button-map S!pad frames`() {
         com.example.input.ControllerInputBus.clearAllForTesting()
 
-        // Event-based button press + stick move on same IP should stay P1 and preserve held buttons
         com.example.input.ControllerInputBus.ingestJsonFrame(
             """{"type":"BUTTON","button":"CROSS","pressed":true,"device":"S!pad"}""",
             "127.0.0.1",
@@ -101,7 +114,6 @@ class ExampleRobolectricTest {
         assertEquals(0.8f, p1.lx, 0.02f)
         assertEquals(-0.4f, p1.ly, 0.02f)
 
-        // Button map + trigger frame
         com.example.input.ControllerInputBus.ingestJsonFrame(
             """{"buttons":{"DPAD_UP":true,"L1":1},"r2":0.85}""",
             "127.0.0.1",
