@@ -186,27 +186,46 @@ class SpadNetworkServer(private val context: Context) {
                 val firstByte = buffer[0].toInt()
                 if (firstByte == '{'.code) {
                     val text = String(buffer, 0, len, Charsets.UTF_8).trim()
-                    if (text.contains("DISCOVER", ignoreCase = true) || text.contains("PING", ignoreCase = true)) {
+                    val jsonType = runCatching {
+                        JSONObject(text).optString("type", "").trim().uppercase()
+                    }.getOrDefault("")
+                    val isDiscoveryOrPing = jsonType in setOf("DISCOVER", "DISCOVER_CONSOLES", "SPAD_DISCOVER", "PING", "SPAD_PING") ||
+                        (jsonType.isEmpty() && (text.contains("DISCOVER", ignoreCase = true) || text.contains("\"ping\"", ignoreCase = true)))
+
+                    if (isDiscoveryOrPing) {
                         val reply = buildHostAnnouncementJson().toByteArray(Charsets.UTF_8)
                         runCatching {
                             socket.send(DatagramPacket(reply, reply.size, packet.address, packet.port))
                         }
                     } else {
+                        if (jsonType in setOf("HELLO", "CONNECT", "HANDSHAKE")) {
+                            val reply = buildHostAnnouncementJson().toByteArray(Charsets.UTF_8)
+                            runCatching {
+                                socket.send(DatagramPacket(reply, reply.size, packet.address, packet.port))
+                            }
+                        }
                         ControllerInputBus.ingestJsonFrame(text, remoteIp, transportTag)
                     }
                 } else {
-                    val probeText = String(buffer, 0, minOf(len, 64), Charsets.UTF_8)
-                    if (probeText.startsWith("DISCOVER_CONSOLES", ignoreCase = true) ||
-                        probeText.startsWith("SPAD_DISCOVER", ignoreCase = true) ||
-                        probeText.startsWith("SPAD_PING", ignoreCase = true)
-                    ) {
-                        val reply = buildHostAnnouncementJson().toByteArray(Charsets.UTF_8)
-                        runCatching {
-                            socket.send(DatagramPacket(reply, reply.size, packet.address, packet.port))
-                        }
-                    } else {
+                    val isBinaryMagic = len >= 10 && buffer[0] == 0x53.toByte() && buffer[1] == 0x50.toByte()
+                    if (isBinaryMagic) {
                         val binTag = if (isLoopback) "UDP-LOCAL" else "UDP-BIN"
                         ControllerInputBus.ingestBinaryFrame(buffer, len, remoteIp, binTag)
+                    } else {
+                        val probeText = String(buffer, 0, minOf(len, 128), Charsets.UTF_8).trim()
+                        if (probeText.startsWith("DISCOVER_CONSOLES", ignoreCase = true) ||
+                            probeText.startsWith("SPAD_DISCOVER", ignoreCase = true) ||
+                            probeText.startsWith("SPAD_PING", ignoreCase = true) ||
+                            probeText.equals("PING", ignoreCase = true)
+                        ) {
+                            val reply = buildHostAnnouncementJson().toByteArray(Charsets.UTF_8)
+                            runCatching {
+                                socket.send(DatagramPacket(reply, reply.size, packet.address, packet.port))
+                            }
+                        } else if (!ControllerInputBus.ingestTextCommand(probeText, remoteIp, transportTag)) {
+                            val binTag = if (isLoopback) "UDP-LOCAL" else "UDP-BIN"
+                            ControllerInputBus.ingestBinaryFrame(buffer, len, remoteIp, binTag)
+                        }
                     }
                 }
             }
@@ -226,8 +245,13 @@ class SpadNetworkServer(private val context: Context) {
                 val payload = buildHostAnnouncementJson().toByteArray(Charsets.UTF_8)
                 val sock = udpSocket
                 if (sock != null && !sock.isClosed && ip != "127.0.0.1") {
-                    val broadcastAddr = InetAddress.getByName("255.255.255.255")
-                    sock.send(DatagramPacket(payload, payload.size, broadcastAddr, UDP_PORT))
+                    val targets = linkedSetOf(InetAddress.getByName("255.255.255.255"))
+                    resolveSubnetBroadcastAddresses().forEach { targets.add(it) }
+                    for (addr in targets) {
+                        runCatching {
+                            sock.send(DatagramPacket(payload, payload.size, addr, UDP_PORT))
+                        }
+                    }
                 }
             }
             delay(3500L)
@@ -371,8 +395,12 @@ class SpadNetworkServer(private val context: Context) {
 
                     when (opcode) {
                         0x1 -> {
-                            val text = String(payload, Charsets.UTF_8)
-                            ControllerInputBus.ingestJsonFrame(text, remoteIp, "WS")
+                            val text = String(payload, Charsets.UTF_8).trim()
+                            if (text.startsWith("{")) {
+                                ControllerInputBus.ingestJsonFrame(text, remoteIp, "WS")
+                            } else {
+                                ControllerInputBus.ingestTextCommand(text, remoteIp, "WS")
+                            }
                         }
                         0x2 -> {
                             ControllerInputBus.ingestBinaryFrame(payload, payload.size, remoteIp, "WS-BIN")
@@ -471,6 +499,23 @@ class SpadNetworkServer(private val context: Context) {
                 }
                 candidates.minByOrNull { it.first }?.second ?: "127.0.0.1"
             }.getOrDefault("127.0.0.1")
+        }
+
+        fun resolveSubnetBroadcastAddresses(): List<InetAddress> {
+            return runCatching {
+                val out = mutableListOf<InetAddress>()
+                val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                for (ni in interfaces) {
+                    if (!ni.isUp || ni.isLoopback) continue
+                    for (ifaceAddr in ni.interfaceAddresses) {
+                        val bcast = ifaceAddr.broadcast
+                        if (bcast is Inet4Address && !bcast.isLoopbackAddress) {
+                            out.add(bcast)
+                        }
+                    }
+                }
+                out
+            }.getOrDefault(emptyList())
         }
     }
 }

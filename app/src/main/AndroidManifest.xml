@@ -27,6 +27,15 @@
         <package android:name="com.limelight" />
         <!-- Companion Controller S!pad & Generic Launcher Discovery -->
         <package android:name="com.shubhamkumar.spad" />
+        <package android:name="com.shubhamkumar.spad.debug" />
+        <package android:name="com.codeshubham102.spad" />
+        <package android:name="com.consoles.spad" />
+        <package android:name="com.spad.controller" />
+        <package android:name="com.spad.app" />
+        <package android:name="com.example.spad" />
+        <intent>
+            <action android:name="com.shubhamkumar.spad.ACTION_CONTROLLER" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

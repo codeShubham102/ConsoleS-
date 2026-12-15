@@ -342,13 +342,13 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
         // Boot screens controller navigation
         when (_bootStage.value) {
             BootStage.STAGE_1_COLD_BOOT, BootStage.STAGE_2_SYSTEM_NOTICE -> {
-                if (action == ConsoleInputAction.Confirm) skipBoot()
+                if (action == ConsoleInputAction.Confirm || action == ConsoleInputAction.Home) skipBoot()
                 return
             }
             BootStage.STAGE_3_PROFILE_LOGIN -> {
                 when (action) {
-                    ConsoleInputAction.NavLeft -> focusBootProfile(_bootFocusedProfileIdx.value - 1)
-                    ConsoleInputAction.NavRight -> focusBootProfile(_bootFocusedProfileIdx.value + 1)
+                    ConsoleInputAction.NavLeft, ConsoleInputAction.NavUp -> focusBootProfile(_bootFocusedProfileIdx.value - 1)
+                    ConsoleInputAction.NavRight, ConsoleInputAction.NavDown -> focusBootProfile(_bootFocusedProfileIdx.value + 1)
                     ConsoleInputAction.Confirm -> {
                         val idx = _bootFocusedProfileIdx.value
                         if (idx < profiles.size) {
@@ -357,6 +357,7 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
                             openSpadDialog()
                         }
                     }
+                    ConsoleInputAction.Back -> if (_showSpadDialog.value) closeSpadDialog()
                     else -> Unit
                 }
                 return
@@ -364,14 +365,27 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
             BootStage.HOME_READY -> Unit
         }
 
-        // If inside a mini-game, only handle Back to exit if needed
+        // PS Home button returns cleanly to XMB from any screen, mini-game, or dialog
+        if (action == ConsoleInputAction.Home) {
+            _showSpadDialog.value = false
+            _showTvMirrorDialog.value = false
+            _showSpadRequiredModal.value = false
+            _launchFeedback.value = null
+            if (_activeScreen.value != ConsoleScreen.HOME_XMB) {
+                navigateHome()
+            }
+            return
+        }
+
+        // Inside built-in mini-games, let the game screen handle Pause/Confirm/Back itself
         if (_activeScreen.value == ConsoleScreen.SPACE_SHOOTER || _activeScreen.value == ConsoleScreen.NEON_PONG) {
             return
         }
 
-        // Close open dialogs on Back
+        // Close open dialogs or return home on Back
         if (action == ConsoleInputAction.Back) {
             when {
+                _showSpadRequiredModal.value -> dismissSpadRequiredModal()
                 _showSpadDialog.value -> closeSpadDialog()
                 _showTvMirrorDialog.value -> closeTvMirrorDialog()
                 _launchFeedback.value != null -> dismissLaunchFeedback()
@@ -380,13 +394,19 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
+        // Dismiss feedback modal on Confirm as well
+        if (_launchFeedback.value != null && action == ConsoleInputAction.Confirm) {
+            dismissLaunchFeedback()
+            return
+        }
+
         if (_activeScreen.value != ConsoleScreen.HOME_XMB) return
 
         when (action) {
             ConsoleInputAction.NavLeft -> focusXmbTile(_focusedTileIndex.value - 1)
             ConsoleInputAction.NavRight -> focusXmbTile(_focusedTileIndex.value + 1)
-            ConsoleInputAction.TabPrev -> cycleFilterTab(-1)
-            ConsoleInputAction.TabNext -> cycleFilterTab(+1)
+            ConsoleInputAction.NavUp, ConsoleInputAction.TabPrev -> cycleFilterTab(-1)
+            ConsoleInputAction.NavDown, ConsoleInputAction.TabNext -> cycleFilterTab(+1)
             ConsoleInputAction.TogglePotato -> togglePotatoMode()
             ConsoleInputAction.OpenQuickMenu -> openSettings()
             ConsoleInputAction.Confirm -> {
@@ -450,6 +470,7 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
                     packageName = "re.chiaki.android",
                     displayName = "Chiaki",
                     autoLaunchLocalSpadOnCast = settings.value.autoLaunchLocalSpadOnCast,
+                    spadPackageOverride = settings.value.spadPackageOverride,
                     scope = viewModelScope
                 )
                 if (fb.isError) _launchFeedback.value = fb else postNotification(fb.title, fb.message)
@@ -460,6 +481,7 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
                     packageName = "com.playstation.remoteplay",
                     displayName = "PS Remote Play",
                     autoLaunchLocalSpadOnCast = settings.value.autoLaunchLocalSpadOnCast,
+                    spadPackageOverride = settings.value.spadPackageOverride,
                     scope = viewModelScope
                 )
                 if (fb.isError) _launchFeedback.value = fb else postNotification(fb.title, fb.message)
@@ -470,6 +492,7 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
                     packageName = "com.limelight",
                     displayName = "Moonlight",
                     autoLaunchLocalSpadOnCast = settings.value.autoLaunchLocalSpadOnCast,
+                    spadPackageOverride = settings.value.spadPackageOverride,
                     scope = viewModelScope
                 )
                 if (fb.isError) _launchFeedback.value = fb else postNotification(fb.title, fb.message)
@@ -484,6 +507,7 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
                     autoStreamHeavyInPotato = s.autoStreamHeavyInPotato,
                     hardwareProfile = _hardwareProfile.value,
                     autoLaunchLocalSpadOnCast = s.autoLaunchLocalSpadOnCast,
+                    spadPackageOverride = s.spadPackageOverride,
                     scope = viewModelScope
                 )
                 item.uriString?.let { uri ->
@@ -596,16 +620,39 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun refreshSpadDetection(showFeedback: Boolean = false) {
+        val detected = EmulatorLauncher.detectInstalledSpadPackage(appContext, settings.value.spadPackageOverride)
+        _detectedSpadPackage.value = detected
+        if (showFeedback) {
+            if (detected != null) {
+                soundEngine.play(ConsoleSoundEngine.SoundCue.SYSTEM_NOTIFICATION)
+                postNotification("S!pad Detected", "Found package: $detected", 0xFF2EE59D)
+            } else {
+                soundEngine.play(ConsoleSoundEngine.SoundCue.BACK_CANCEL)
+                postNotification("S!pad Not Found", "Install S!pad or enter its exact package ID", 0xFFFFB830)
+            }
+        }
+    }
+
     fun saveSpadPackageOverride(pkg: String) {
+        val trimmed = pkg.trim()
         viewModelScope.launch {
-            prefsRepo.setSpadPackageOverride(pkg)
-            postNotification("S!pad Package Saved", pkg.ifBlank { "Auto-detection enabled" })
+            prefsRepo.setSpadPackageOverride(trimmed)
+            val detected = EmulatorLauncher.detectInstalledSpadPackage(appContext, trimmed)
+            _detectedSpadPackage.value = detected
+            postNotification(
+                title = if (detected != null) "S!pad Detected" else "S!pad Package Saved",
+                subtitle = detected ?: trimmed.ifBlank { "Auto-detection enabled" },
+                accentHex = if (detected != null) 0xFF2EE59D else 0xFF00A8FF
+            )
         }
     }
 
     fun setAutoLaunchLocalSpadOnCast(enabled: Boolean) {
         if (enabled) {
-            if (!DualScreenLauncher.isSpadInstalled(appContext)) {
+            val detected = DualScreenLauncher.resolveInstalledSpadPackage(appContext, settings.value.spadPackageOverride)
+            _detectedSpadPackage.value = detected
+            if (detected == null) {
                 soundEngine.play(ConsoleSoundEngine.SoundCue.BACK_CANCEL)
                 viewModelScope.launch { prefsRepo.setAutoLaunchLocalSpadOnCast(false) }
                 _showSpadRequiredModal.value = true
@@ -615,7 +662,7 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
             viewModelScope.launch { prefsRepo.setAutoLaunchLocalSpadOnCast(true) }
             postNotification(
                 title = "Dual-Screen TV Mode Ready",
-                subtitle = "Games launch on TV while S!pad opens here on 127.0.0.1:9090",
+                subtitle = "Using $detected on 127.0.0.1:9090",
                 accentHex = 0xFF2EE59D
             )
         } else {
@@ -700,6 +747,7 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
     fun openSettings() {
         soundEngine.play(ConsoleSoundEngine.SoundCue.CONFIRM_BELL)
         _installedEmulators.value = EmulatorLauncher.getInstalledEmulatorSummary(appContext)
+        refreshSpadDetection()
         _activeScreen.value = ConsoleScreen.SETTINGS
     }
 
@@ -717,6 +765,7 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
 
     fun openSpadDialog() {
         spadServer.refreshLocalIp()
+        refreshSpadDetection()
         soundEngine.play(ConsoleSoundEngine.SoundCue.CONFIRM_BELL)
         _showSpadDialog.value = true
     }

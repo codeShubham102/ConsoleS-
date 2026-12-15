@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import com.example.model.ConsolePlatform
 import com.example.model.EmulatorLaunchFeedback
@@ -68,35 +69,86 @@ object EmulatorLauncher {
     )
 
     fun isPackageInstalled(context: Context, packageName: String): Boolean {
-        return runCatching {
-            context.packageManager.getPackageInfo(packageName, 0)
+        val trimmed = packageName.trim()
+        if (trimmed.isEmpty()) return false
+        val pm = context.packageManager
+        val foundInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(trimmed, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(trimmed, 0)
+            }
             true
         }.getOrDefault(false)
+        if (foundInfo) return true
+        return runCatching { pm.getLaunchIntentForPackage(trimmed) != null }.getOrDefault(false)
     }
 
-    fun detectInstalledSpadPackage(context: Context, userOverride: String): String? {
-        if (userOverride.isNotBlank() && isPackageInstalled(context, userOverride)) {
-            return userOverride
+    fun isLikelySpadPackage(packageName: String, appLabel: String = ""): Boolean {
+        val pkg = packageName.lowercase()
+        val label = appLabel.lowercase().replace(" ", "")
+        return pkg.contains("spad") ||
+            pkg.contains("s_pad") ||
+            label.contains("s!pad") ||
+            label.contains("s-pad") ||
+            label.contains("spad")
+    }
+
+    fun detectInstalledSpadPackage(context: Context, userOverride: String = ""): String? {
+        val cleanedOverride = userOverride.trim()
+        if (cleanedOverride.isNotEmpty() && isPackageInstalled(context, cleanedOverride)) {
+            return cleanedOverride
         }
         val knownCandidates = listOf(
             DualScreenLauncher.SPAD_PACKAGE_NAME,
+            "com.shubhamkumar.spad.debug",
             "com.codeshubham102.spad",
             "com.consoles.spad",
             "com.spad.controller",
-            "com.spad.app"
+            "com.spad.app",
+            "com.example.spad"
         )
         knownCandidates.firstOrNull { isPackageInstalled(context, it) }?.let { return it }
 
+        val pm = context.packageManager
+
+        // Query explicit controller action if S!pad exposes it
+        val controllerActionIntent = Intent("com.shubhamkumar.spad.ACTION_CONTROLLER")
+        val controllerMatches = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(
+                    controllerActionIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(controllerActionIntent, PackageManager.MATCH_ALL)
+            }
+        }.getOrNull().orEmpty()
+        controllerMatches.firstOrNull {
+            it.activityInfo.packageName != context.packageName
+        }?.activityInfo?.packageName?.let { return it }
+
+        // Scan all installed launcher activities (permitted via <queries> MAIN/LAUNCHER in AndroidManifest)
         val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val activities = runCatching {
-            context.packageManager.queryIntentActivities(mainIntent, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(
+                    mainIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+            }
         }.getOrNull().orEmpty()
 
         return activities.firstOrNull { info ->
-            val pkg = info.activityInfo.packageName.lowercase()
-            val label = info.loadLabel(context.packageManager).toString().lowercase()
-            pkg != context.packageName.lowercase() &&
-                (pkg.contains("spad") || label.contains("s!pad") || label == "spad")
+            val pkg = info.activityInfo.packageName
+            if (pkg.equals(context.packageName, ignoreCase = true)) return@firstOrNull false
+            val label = runCatching { info.loadLabel(pm).toString() }.getOrDefault("")
+            isLikelySpadPackage(pkg, label)
         }?.activityInfo?.packageName
     }
 
@@ -105,23 +157,22 @@ object EmulatorLauncher {
         if (pkg == null) {
             return EmulatorLaunchFeedback(
                 title = "S!pad Not Detected on This Device",
-                message = "Install S!pad on a second phone to pair over Wi-Fi via QR code, or enter a custom S!pad package ID in Settings.",
+                message = "Install S!pad on this phone (or a second phone over Wi-Fi), or enter its exact package ID in Settings → TV & Controller.",
                 isError = true
             )
         }
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
+        val launchIntent = DualScreenLauncher.buildLocalSpadLaunchIntent(context, pkg)
             ?: return EmulatorLaunchFeedback(
                 title = "Unable to Launch S!pad",
                 message = "Package $pkg does not expose a launcher activity.",
                 suggestedPackage = pkg,
                 isError = true
             )
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
             context.startActivity(launchIntent)
             EmulatorLaunchFeedback(
                 title = "Opening S!pad Controller",
-                message = "Launched companion app ($pkg)."
+                message = "Launched companion app ($pkg) with localhost 127.0.0.1:9090."
             )
         }.getOrElse {
             EmulatorLaunchFeedback(
@@ -137,6 +188,7 @@ object EmulatorLauncher {
         packageName: String,
         displayName: String,
         autoLaunchLocalSpadOnCast: Boolean = false,
+        spadPackageOverride: String = "",
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     ): EmulatorLaunchFeedback {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
@@ -154,7 +206,8 @@ object EmulatorLauncher {
                 context = context,
                 gameIntent = launchIntent,
                 autoLaunchLocalSpadOnCast = autoLaunchLocalSpadOnCast,
-                scope = scope
+                scope = scope,
+                spadPackageOverride = spadPackageOverride
             )
             EmulatorLaunchFeedback(
                 title = if (outcome.dualScreenActivated) "Dual-Screen TV → $displayName" else "Launching $displayName",
@@ -181,6 +234,7 @@ object EmulatorLauncher {
         autoStreamHeavyInPotato: Boolean,
         hardwareProfile: HardwareProfile,
         autoLaunchLocalSpadOnCast: Boolean = false,
+        spadPackageOverride: String = "",
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     ): EmulatorLaunchFeedback {
         val uriString = item.uriString ?: return EmulatorLaunchFeedback(
@@ -206,6 +260,7 @@ object EmulatorLauncher {
                     packageName = installedStreamer.first,
                     displayName = installedStreamer.second,
                     autoLaunchLocalSpadOnCast = autoLaunchLocalSpadOnCast,
+                    spadPackageOverride = spadPackageOverride,
                     scope = scope
                 ).copy(
                     title = "Potato Mode Auto-Stream → ${installedStreamer.second}",
@@ -236,7 +291,8 @@ object EmulatorLauncher {
                 context = context,
                 gameIntent = explicitIntent,
                 autoLaunchLocalSpadOnCast = autoLaunchLocalSpadOnCast,
-                scope = scope
+                scope = scope,
+                spadPackageOverride = spadPackageOverride
             )
             EmulatorLaunchFeedback(
                 title = if (outcome.dualScreenActivated) "Dual-Screen TV → ${item.title}" else "Launching ${item.title}",
@@ -263,7 +319,8 @@ object EmulatorLauncher {
                 context = context,
                 gameIntent = fallback,
                 autoLaunchLocalSpadOnCast = autoLaunchLocalSpadOnCast,
-                scope = scope
+                scope = scope,
+                spadPackageOverride = spadPackageOverride
             )
             EmulatorLaunchFeedback(
                 title = if (outcome.dualScreenActivated) "Dual-Screen TV → ${item.title}" else "Launching ${item.title}",

@@ -79,4 +79,39 @@ class ExampleRobolectricTest {
         assertFalse(DualScreenLauncher.isSpadInstalled(context))
         assertNull(DualScreenLauncher.findExternalTvDisplay(context))
     }
+
+    @Test
+    fun `controller input bus decodes JSON event stick and button-map S!pad frames`() {
+        com.example.input.ControllerInputBus.clearAllForTesting()
+
+        // Event-based button press + stick move on same IP should stay P1 and preserve held buttons
+        com.example.input.ControllerInputBus.ingestJsonFrame(
+            """{"type":"BUTTON","button":"CROSS","pressed":true,"device":"S!pad"}""",
+            "127.0.0.1",
+            "UDP-LOCAL"
+        )
+        com.example.input.ControllerInputBus.ingestJsonFrame(
+            """{"type":"STICK","stick":"LEFT","x":0.8,"y":-0.4}""",
+            "127.0.0.1",
+            "UDP-LOCAL"
+        )
+        assertEquals(1, com.example.input.ControllerInputBus.players.value.size)
+        val p1 = com.example.input.ControllerInputBus.players.value.first()
+        assertEquals(com.example.model.SpadButtonBit.CROSS, p1.buttonsMask)
+        assertEquals(0.8f, p1.lx, 0.02f)
+        assertEquals(-0.4f, p1.ly, 0.02f)
+
+        // Button map + trigger frame
+        com.example.input.ControllerInputBus.ingestJsonFrame(
+            """{"buttons":{"DPAD_UP":true,"L1":1},"r2":0.85}""",
+            "127.0.0.1",
+            "WS"
+        )
+        val p1Map = com.example.input.ControllerInputBus.players.value.first()
+        assertEquals(
+            com.example.model.SpadButtonBit.DPAD_UP or com.example.model.SpadButtonBit.L1 or com.example.model.SpadButtonBit.R2,
+            p1Map.buttonsMask
+        )
+        assertEquals(0.85f, p1Map.r2, 0.02f)
+    }
 }

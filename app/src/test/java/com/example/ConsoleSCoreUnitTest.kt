@@ -6,16 +6,23 @@ import com.example.input.ControllerInputBus
 import com.example.model.ConsoleSettings
 import com.example.model.ConsoleThemeId
 import com.example.model.SpadButtonBit
+import com.example.system.EmulatorLauncher
 import com.example.ui.theme.paletteForTheme
 import com.example.util.QrCodeGenerator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class ConsoleSCoreUnitTest {
+
+    @Before
+    fun resetInputBus() {
+        ControllerInputBus.clearAllForTesting()
+    }
 
     @Test
     fun `qr code generator builds valid square matrix with finder patterns`() {
@@ -50,11 +57,55 @@ class ConsoleSCoreUnitTest {
         ControllerInputBus.ingestBinaryFrame(packet, packet.size, "127.0.0.1", "UDP-LOCAL")
         val p1 = ControllerInputBus.players.value.firstOrNull { it.remoteAddress == "127.0.0.1" }
         assertTrue(p1 != null)
-        assertEquals(SpadButtonBit.CROSS or SpadButtonBit.R1, p1!!.buttonsMask)
+        assertEquals(SpadButtonBit.CROSS or SpadButtonBit.R1 or SpadButtonBit.R2, p1!!.buttonsMask)
         assertEquals("UDP-LOCAL", p1.transport)
         assertTrue(p1.lx > 0.9f)
         assertTrue(p1.ly < -0.9f)
         assertTrue(p1.r2 > 0.95f)
+    }
+
+    @Test
+    fun `controller input bus decodes text commands and preserves held state on same IP`() {
+        assertTrue(ControllerInputBus.ingestTextCommand("DPAD_RIGHT:1", "192.168.1.50", "UDP"))
+        assertTrue(ControllerInputBus.ingestTextCommand("CROSS:DOWN", "192.168.1.50", "UDP"))
+        assertTrue(ControllerInputBus.ingestTextCommand("LSTICK:0.75,-0.5", "192.168.1.50", "UDP"))
+        assertTrue(ControllerInputBus.ingestTextCommand("R2:0.9", "192.168.1.50", "UDP"))
+
+        assertEquals(1, ControllerInputBus.players.value.size)
+        val p1 = ControllerInputBus.players.value.first()
+        assertEquals(
+            SpadButtonBit.DPAD_RIGHT or SpadButtonBit.CROSS or SpadButtonBit.R2,
+            p1.buttonsMask
+        )
+        assertEquals(0.75f, p1.lx, 0.02f)
+        assertEquals(-0.5f, p1.ly, 0.02f)
+        assertEquals(0.9f, p1.r2, 0.02f)
+
+        // Release only DPAD_RIGHT; CROSS and R2 stay held
+        assertTrue(ControllerInputBus.ingestTextCommand("DPAD_RIGHT:0", "192.168.1.50", "UDP"))
+        val updated = ControllerInputBus.players.value.first()
+        assertEquals(SpadButtonBit.CROSS or SpadButtonBit.R2, updated.buttonsMask)
+    }
+
+    @Test
+    fun `button name mapping supports PlayStation, Xbox, and Android key aliases`() {
+        assertEquals(SpadButtonBit.CROSS, ControllerInputBus.buttonNameToBit("CROSS"))
+        assertEquals(SpadButtonBit.CROSS, ControllerInputBus.buttonNameToBit("BUTTON_A"))
+        assertEquals(SpadButtonBit.CIRCLE, ControllerInputBus.buttonNameToBit("B"))
+        assertEquals(SpadButtonBit.TRIANGLE, ControllerInputBus.buttonNameToBit("BTN_Y"))
+        assertEquals(SpadButtonBit.SQUARE, ControllerInputBus.buttonNameToBit("X"))
+        assertEquals(SpadButtonBit.L2, ControllerInputBus.buttonNameToBit("LT"))
+        assertEquals(SpadButtonBit.R2, ControllerInputBus.buttonNameToBit("RIGHT_TRIGGER"))
+        assertEquals(SpadButtonBit.PS_HOME, ControllerInputBus.buttonNameToBit("HOME"))
+    }
+
+    @Test
+    fun `spad package heuristic matches common package and label variants`() {
+        assertTrue(EmulatorLauncher.isLikelySpadPackage("com.shubhamkumar.spad"))
+        assertTrue(EmulatorLauncher.isLikelySpadPackage("com.aistudio.spad.ab12cd"))
+        assertTrue(EmulatorLauncher.isLikelySpadPackage("com.example.controller", "S!pad Gamepad"))
+        assertTrue(EmulatorLauncher.isLikelySpadPackage("com.example.controller", "S-Pad"))
+        assertFalse(EmulatorLauncher.isLikelySpadPackage("com.aistudio.consoles.vxqpmr", "ConsoleS"))
     }
 
     @Test

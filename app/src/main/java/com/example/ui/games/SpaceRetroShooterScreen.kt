@@ -44,6 +44,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.audio.ConsoleSoundEngine
+import com.example.input.ConsoleInputAction
 import com.example.input.ControllerInputBus
 import com.example.model.SpadButtonBit
 import com.example.ui.theme.LocalConsolePalette
@@ -96,6 +97,20 @@ fun SpaceRetroShooterScreen(
         sparks.clear()
     }
 
+    LaunchedEffect(Unit) {
+        ControllerInputBus.actions.collect { action ->
+            when (action) {
+                ConsoleInputAction.Back -> onExit()
+                ConsoleInputAction.Pause -> if (!isGameOver) isPaused = !isPaused
+                ConsoleInputAction.Confirm -> {
+                    if (isGameOver) resetGame()
+                    else if (isPaused) isPaused = false
+                }
+                else -> Unit
+            }
+        }
+    }
+
     LaunchedEffect(isGameOver, isPaused) {
         if (isGameOver || isPaused) return@LaunchedEffect
         var lastNs = 0L
@@ -124,8 +139,9 @@ fun SpaceRetroShooterScreen(
                 playerX = (playerX + dx * dt * 0.65f).coerceIn(0.07f, 0.48f)
                 playerY = (playerY + dy * dt * 0.85f).coerceIn(0.10f, 0.90f)
 
-                // Auto-fire + manual Cross/R1 rapid boost
-                val rapid = (st.buttonsMask and (SpadButtonBit.CROSS or SpadButtonBit.R1)) != 0
+                // Auto-fire + manual Cross/R1/R2 rapid boost
+                val rapid = (st.buttonsMask and (SpadButtonBit.CROSS or SpadButtonBit.R1 or SpadButtonBit.R2)) != 0 ||
+                    st.r2 > 0.35f
                 fireCooldown -= dt
                 if (fireCooldown <= 0f) {
                     shots.add(LaserShot(playerX + 0.045f, playerY))

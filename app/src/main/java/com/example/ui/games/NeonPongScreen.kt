@@ -44,6 +44,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.audio.ConsoleSoundEngine
+import com.example.input.ConsoleInputAction
 import com.example.input.ControllerInputBus
 import com.example.model.SpadButtonBit
 import com.example.ui.theme.LocalConsolePalette
@@ -86,6 +87,16 @@ fun NeonPongScreen(
         resetBall(true)
     }
 
+    LaunchedEffect(Unit) {
+        ControllerInputBus.actions.collect { action ->
+            when (action) {
+                ConsoleInputAction.Back -> onExit()
+                ConsoleInputAction.Confirm -> if (winnerText != null) resetMatch()
+                else -> Unit
+            }
+        }
+    }
+
     LaunchedEffect(winnerText) {
         if (winnerText != null) return@LaunchedEffect
         var lastNs = 0L
@@ -109,7 +120,10 @@ fun NeonPongScreen(
                 // Responsive CPU opponent (or P2 S!pad if connected!)
                 val p2 = ControllerInputBus.players.value.firstOrNull { it.slot.slotNumber == 2 }
                 if (p2 != null) {
-                    rightY = (rightY + p2.ly * dt * 0.95f).coerceIn(0.14f, 0.86f)
+                    var p2Dy = p2.ly
+                    if ((p2.buttonsMask and SpadButtonBit.DPAD_UP) != 0) p2Dy = -1f
+                    if ((p2.buttonsMask and SpadButtonBit.DPAD_DOWN) != 0) p2Dy = 1f
+                    rightY = (rightY + p2Dy * dt * 0.95f).coerceIn(0.14f, 0.86f)
                 } else {
                     val diff = ballY - rightY
                     rightY = (rightY + diff.coerceIn(-0.62f, 0.62f) * dt * 1.45f).coerceIn(0.14f, 0.86f)

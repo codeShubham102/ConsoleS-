@@ -148,6 +148,10 @@ object SpadButtonBit {
     const val OPTIONS = 1 shl 10
     const val SHARE = 1 shl 11
     const val PS_HOME = 1 shl 12
+    const val L2 = 1 shl 13
+    const val R2 = 1 shl 14
+    const val L3 = 1 shl 15
+    const val R3 = 1 shl 16
 }
 
 data class SpadButtonMapping(

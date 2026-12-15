@@ -40,6 +40,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.input.ConsoleInputAction
 import com.example.input.ConsoleSInputService
 import com.example.input.ControllerInputBus
 import com.example.model.ConsoleSettings
@@ -98,6 +100,7 @@ fun ConsoleSettingsScreen(
     onToggleAutoLogin: (Boolean) -> Unit,
     onToggleAutoLaunchLocalSpadOnCast: (Boolean) -> Unit,
     onSaveSpadPackageOverride: (String) -> Unit,
+    onRescanSpad: () -> Unit,
     onToggleSwapCrossCircle: (Boolean) -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenVirtualGamepadMode: () -> Unit,
@@ -114,6 +117,24 @@ fun ConsoleSettingsScreen(
     var spadPkgInput by remember(settings.spadPackageOverride) { mutableStateOf(settings.spadPackageOverride) }
     val bridgeConnected by ConsoleSInputService.isConnected.collectAsState()
     val livePad by ControllerInputBus.latestPrimaryState.collectAsState()
+    val lastPacket by ControllerInputBus.lastPacketSummary.collectAsState()
+
+    // Allow navigating Settings categories directly with S!pad / Hardware controller
+    LaunchedEffect(Unit) {
+        ControllerInputBus.actions.collect { action ->
+            val tabs = SettingsTab.entries
+            val cur = tabs.indexOf(activeTab).coerceAtLeast(0)
+            when (action) {
+                ConsoleInputAction.NavUp, ConsoleInputAction.TabPrev -> {
+                    activeTab = tabs[(cur - 1 + tabs.size) % tabs.size]
+                }
+                ConsoleInputAction.NavDown, ConsoleInputAction.TabNext -> {
+                    activeTab = tabs[(cur + 1) % tabs.size]
+                }
+                else -> Unit
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -380,9 +401,13 @@ fun ConsoleSettingsScreen(
                         }
 
                         Text(
-                            text = if (detectedSpadPkg != null) "Auto-detected S!pad package: $detectedSpadPkg" else "S!pad (com.shubhamkumar.spad) not installed on this device yet.",
+                            text = if (detectedSpadPkg != null) {
+                                "Detected S!pad package: $detectedSpadPkg"
+                            } else {
+                                "S!pad not detected yet. Install S!pad or enter its exact package ID below and tap Save ID."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = palette.textSecondary
+                            color = if (detectedSpadPkg != null) palette.successMint else palette.textSecondary
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedTextField(
@@ -394,6 +419,12 @@ fun ConsoleSettingsScreen(
                             )
                             Button(onClick = { onSaveSpadPackageOverride(spadPkgInput) }) {
                                 Text("Save ID")
+                            }
+                            OutlinedButton(
+                                onClick = onRescanSpad,
+                                modifier = Modifier.testTag("settings_rescan_spad_button")
+                            ) {
+                                Text("Re-Scan", color = palette.textPrimary)
                             }
                         }
 
@@ -413,12 +444,20 @@ fun ConsoleSettingsScreen(
                                 .border(1.dp, palette.glassBorder, RoundedCornerShape(12.dp))
                                 .padding(12.dp)
                         ) {
-                            Text(
-                                text = "Live Input Telemetry • Mask: 0x${livePad.buttonsMask.toString(16).uppercase()} • L(${"%.2f".format(livePad.lx)}, ${"%.2f".format(livePad.ly)}) • R(${"%.2f".format(livePad.rx)}, ${"%.2f".format(livePad.ry)})",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontFamily = MonoFontFamily,
-                                color = palette.accent
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Live Input Telemetry • Mask: 0x${livePad.buttonsMask.toString(16).uppercase()} • L(${"%.2f".format(livePad.lx)}, ${"%.2f".format(livePad.ly)}) • R(${"%.2f".format(livePad.rx)}, ${"%.2f".format(livePad.ry)}) • L2:${"%.1f".format(livePad.l2)} R2:${"%.1f".format(livePad.r2)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontFamily = MonoFontFamily,
+                                    color = palette.accent
+                                )
+                                Text(
+                                    text = "Last Packet: $lastPacket",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = MonoFontFamily,
+                                    color = palette.textSecondary
+                                )
+                            }
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

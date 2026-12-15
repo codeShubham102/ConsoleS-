@@ -100,6 +100,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.soundEngine.suspendedForPotatoGameplay = false
+        viewModel.refreshSpadDetection()
     }
 
     private fun configureImmersiveConsoleBars() {
@@ -288,6 +289,7 @@ private fun ConsoleSAppRoot(
                     onToggleAutoLogin = viewModel::setAutoLoginEnabled,
                     onToggleAutoLaunchLocalSpadOnCast = viewModel::setAutoLaunchLocalSpadOnCast,
                     onSaveSpadPackageOverride = viewModel::saveSpadPackageOverride,
+                    onRescanSpad = { viewModel.refreshSpadDetection(showFeedback = true) },
                     onToggleSwapCrossCircle = viewModel::setSwappedCrossCircle,
                     onOpenAccessibilitySettings = viewModel::openAccessibilityBridgeSettings,
                     onOpenVirtualGamepadMode = viewModel::openFullScreenVirtualGamepad,

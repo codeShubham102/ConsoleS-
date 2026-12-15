@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
  * Single-Phone TV Console Mode (Dual-Screen Gamepad) Launch Engine.
  * Detects an active external TV / presentation display via DisplayManager, launches the game
  * full-screen on the TV display, and after a 350ms focus delay automatically launches S!pad
- * (com.shubhamkumar.spad) on the phone/tablet primary display connected over localhost loopback.
+ * on the phone/tablet primary display connected over localhost loopback (127.0.0.1:9090).
  */
 object DualScreenLauncher {
 
@@ -35,11 +35,12 @@ object DualScreenLauncher {
         val warningToastShown: Boolean = false
     )
 
-    fun isSpadInstalled(context: Context): Boolean {
-        return runCatching {
-            context.packageManager.getPackageInfo(SPAD_PACKAGE_NAME, 0)
-            true
-        }.getOrDefault(false)
+    fun resolveInstalledSpadPackage(context: Context, packageOverride: String = ""): String? {
+        return EmulatorLauncher.detectInstalledSpadPackage(context, packageOverride)
+    }
+
+    fun isSpadInstalled(context: Context, packageOverride: String = ""): Boolean {
+        return resolveInstalledSpadPackage(context, packageOverride) != null
     }
 
     fun findExternalTvDisplay(context: Context): Display? {
@@ -65,7 +66,8 @@ object DualScreenLauncher {
         context: Context,
         gameIntent: Intent,
         autoLaunchLocalSpadOnCast: Boolean,
-        scope: CoroutineScope
+        scope: CoroutineScope,
+        spadPackageOverride: String = ""
     ): LaunchOutcome {
         gameIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
@@ -84,7 +86,8 @@ object DualScreenLauncher {
             return LaunchOutcome(dualScreenActivated = false, warningToastShown = true)
         }
 
-        if (!isSpadInstalled(context)) {
+        val spadPackage = resolveInstalledSpadPackage(context, spadPackageOverride)
+        if (spadPackage == null) {
             context.startActivity(gameIntent)
             return LaunchOutcome(dualScreenActivated = false)
         }
@@ -101,7 +104,7 @@ object DualScreenLauncher {
         // 2. After 350ms so the TV game gains focus first, launch S!pad on primary phone screen
         scope.launch(Dispatchers.Main) {
             delay(350L)
-            launchLocalSpadOnPhoneScreen(context)
+            launchLocalSpadOnPhoneScreen(context, spadPackage)
         }
 
         return LaunchOutcome(
@@ -110,16 +113,20 @@ object DualScreenLauncher {
         )
     }
 
-    private fun launchLocalSpadOnPhoneScreen(context: Context) {
-        val spadIntent = context.packageManager.getLaunchIntentForPackage(SPAD_PACKAGE_NAME) ?: run {
-            Log.w(TAG, "Unable to resolve launch intent for $SPAD_PACKAGE_NAME")
-            return
-        }
-        spadIntent.apply {
+    fun buildLocalSpadLaunchIntent(context: Context, spadPackage: String): Intent? {
+        val spadIntent = context.packageManager.getLaunchIntentForPackage(spadPackage) ?: return null
+        return spadIntent.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra(EXTRA_AUTO_CONNECT_IP, "127.0.0.1")
             putExtra(EXTRA_AUTO_CONNECT_PORT, SpadNetworkServer.UDP_PORT)
             putExtra(EXTRA_AUTO_MODE, "CONSOLES")
+        }
+    }
+
+    private fun launchLocalSpadOnPhoneScreen(context: Context, spadPackage: String) {
+        val spadIntent = buildLocalSpadLaunchIntent(context, spadPackage) ?: run {
+            Log.w(TAG, "Unable to resolve launch intent for $spadPackage")
+            return
         }
 
         val phoneOptions = ActivityOptions.makeBasic().apply {
