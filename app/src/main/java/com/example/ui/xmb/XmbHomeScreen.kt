@@ -185,6 +185,9 @@ fun XmbHomeScreen(
             ) {
                 val filterTabs = listOf(
                     ConsolePlatform.ALL,
+                    ConsolePlatform.PSP,
+                    ConsolePlatform.PS1,
+                    ConsolePlatform.PS2,
                     ConsolePlatform.ARCADE,
                     ConsolePlatform.CARTRIDGE,
                     ConsolePlatform.SYSTEM
@@ -626,6 +629,13 @@ private fun XmbConsoleTile(
     }
 
     val platformColor = when (item.kind) {
+        TileKind.LOCAL_PLAYSTATION_ROM -> when (item.platform) {
+            ConsolePlatform.PSP -> Color(0xFF0070D1)
+            ConsolePlatform.PS1 -> Color(0xFF64748B)
+            ConsolePlatform.PS2 -> Color(0xFF4F46E5)
+            else -> Color(0xFF0070D1)
+        }
+        TileKind.LOAD_PLAYSTATION_ROM_ACTION -> Color(0xFF0070D1)
         TileKind.GAME_NOVA_BREAKER -> Color(0xFF8B5CF6)
         TileKind.GAME_RETRO_ARENA -> Color(0xFF10B981)
         TileKind.TV_OUTPUT_ACTION -> Color(0xFF06B6D4)
@@ -705,6 +715,8 @@ private fun XmbConsoleTile(
         ) {
             Text(
                 text = when (item.kind) {
+                    TileKind.LOCAL_PLAYSTATION_ROM -> item.platform.shortCode
+                    TileKind.LOAD_PLAYSTATION_ROM_ACTION -> "PSP•PS1•PS2"
                     TileKind.BUNDLED_CARTRIDGE -> "8-BIT"
                     TileKind.LOCAL_CARTRIDGE -> "ROM"
                     TileKind.TV_OUTPUT_ACTION -> "WI-FI TV"
@@ -817,9 +829,11 @@ private fun LiveAreaDrawer(
 
             Text(
                 text = when (item.kind) {
-                    TileKind.ABOUT_CREATOR -> "Made by CodeShubham102 • 100% Wireless Living-Room Console & S!pad Hub"
+                    TileKind.ABOUT_CREATOR -> "Made by CodeShubham102 • Open-Source Living-Room Console (PPSSPP + PS1 + PS2)"
+                    TileKind.LOAD_PLAYSTATION_ROM_ACTION -> "Pick any PSP (.iso/.cso/.pbp), PS1 (.bin/.cue/.chd), or PS2 (.iso/.chd) game — runs natively inside ConsoleS via PPSSPP, PCSX-ReARMed & Play!"
+                    TileKind.LOCAL_PLAYSTATION_ROM -> "${item.subtitle} • Built-in Open-Source Core • Wireless TV Ready"
                     TileKind.LOAD_CARTRIDGE_ACTION -> if (usbRomCount > 0) {
-                        "$usbRomCount local cartridges indexed ($usbVolumeLabel) • Pick any .ch8 / .c8 / .sc8 / .rom file"
+                        "$usbRomCount local games indexed ($usbVolumeLabel) • Pick any PSP, PS1, PS2, or .ch8 file"
                     } else {
                         "Load any CHIP-8 / Super-CHIP (.ch8, .c8, .sc8, .rom) file from phone storage into the built-in Retro VM"
                     }
@@ -914,6 +928,7 @@ private fun LiveAreaDrawer(
                 ) {
                     Icon(
                         imageVector = when (item.kind) {
+                            TileKind.LOAD_PLAYSTATION_ROM_ACTION,
                             TileKind.LOAD_CARTRIDGE_ACTION -> Icons.Default.FolderOpen
                             TileKind.TV_OUTPUT_ACTION -> Icons.Default.Cast
                             else -> Icons.Default.PlayArrow
@@ -924,6 +939,7 @@ private fun LiveAreaDrawer(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = when (item.kind) {
+                            TileKind.LOAD_PLAYSTATION_ROM_ACTION -> "Load Game"
                             TileKind.LOAD_CARTRIDGE_ACTION -> "Load Cartridge"
                             TileKind.TV_OUTPUT_ACTION -> "Wireless TV"
                             else -> "Play Now"

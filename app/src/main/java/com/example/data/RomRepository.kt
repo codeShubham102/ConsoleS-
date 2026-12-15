@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.engine.PlayStationCoreCatalog
 import com.example.model.ConsolePlatform
 import com.example.model.GameTileItem
 import com.example.model.TileKind
@@ -10,12 +11,21 @@ class RomRepository(private val romDao: RomDao) {
 
     val cachedRoms: Flow<List<GameTileItem>> = romDao.observeAllRoms().map { entities ->
         entities.map { entity ->
+            val platform = runCatching { ConsolePlatform.valueOf(entity.platformCode) }
+                .getOrDefault(ConsolePlatform.CARTRIDGE)
+            val psSystem = PlayStationCoreCatalog.fromPlatform(platform)
+            val isPlayStation = psSystem != null
+
             GameTileItem(
-                id = "cart_${entity.uriString.hashCode()}",
+                id = "${if (isPlayStation) "ps" else "cart"}_${entity.uriString.hashCode()}",
                 title = entity.title,
-                subtitle = "Retro Cartridge • .${entity.fileExtension.uppercase()} • ${formatFileSize(entity.sizeBytes)}",
-                platform = ConsolePlatform.CARTRIDGE,
-                kind = TileKind.LOCAL_CARTRIDGE,
+                subtitle = if (psSystem != null) {
+                    "${psSystem.shortCode} • ${psSystem.coreDisplayName} • .${entity.fileExtension.uppercase()} • ${formatFileSize(entity.sizeBytes)}"
+                } else {
+                    "Retro Cartridge • .${entity.fileExtension.uppercase()} • ${formatFileSize(entity.sizeBytes)}"
+                },
+                platform = platform,
+                kind = if (isPlayStation) TileKind.LOCAL_PLAYSTATION_ROM else TileKind.LOCAL_CARTRIDGE,
                 uriString = entity.uriString,
                 fileExtension = entity.fileExtension,
                 sizeBytes = entity.sizeBytes,

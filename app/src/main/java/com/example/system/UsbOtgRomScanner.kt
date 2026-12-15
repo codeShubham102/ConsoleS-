@@ -5,17 +5,21 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
 import com.example.data.RomEntity
+import com.example.engine.PlayStationCoreCatalog
 import com.example.model.ConsolePlatform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Scans mounted USB OTG drives (FAT32, exFAT, NTFS) or local folders granted through
- * Android Storage Access Framework (ACTION_OPEN_DOCUMENT_TREE) using fast DocumentsContract queries.
+ * Scans phone storage folders or individual picked files granted via Android Storage Access Framework
+ * (ACTION_OPEN_DOCUMENT / ACTION_OPEN_DOCUMENT_TREE) for:
+ * - Real PlayStation ROMs: PSP (.iso, .cso, .pbp), PS1 (.bin, .cue, .chd, .img, .mdf, .m3u), PS2 (.iso, .chd, .isz)
+ * - Retro Cartridges: CHIP-8 / Super-CHIP (.ch8, .c8, .sc8, .rom)
  */
 object UsbOtgRomScanner {
 
-    private val supportedExtensions = setOf("ch8", "c8", "sc8", "rom")
+    private val cartridgeExtensions = setOf("ch8", "c8", "sc8", "rom")
+    private val supportedExtensions = cartridgeExtensions + PlayStationCoreCatalog.allPlayStationExtensions
 
     data class ScanResult(
         val volumeLabel: String,
@@ -28,7 +32,7 @@ object UsbOtgRomScanner {
             DocumentsContract.Document.COLUMN_SIZE
         )
         runCatching {
-            var displayName = documentUri.lastPathSegment?.substringAfterLast('/') ?: "Retro Cartridge.ch8"
+            var displayName = documentUri.lastPathSegment?.substringAfterLast('/') ?: "Game.iso"
             var sizeBytes = 0L
             context.contentResolver.query(documentUri, projection, null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {
@@ -42,25 +46,30 @@ object UsbOtgRomScanner {
                     }
                 }
             }
-            val ext = displayName.substringAfterLast('.', "ch8").lowercase()
+            val ext = displayName.substringAfterLast('.', "").lowercase()
+            if (ext !in supportedExtensions) return@withContext null
+
+            val detectedPs = PlayStationCoreCatalog.detectSystemForFile(displayName, "", sizeBytes)
+            val platform = detectedPs?.platform ?: ConsolePlatform.CARTRIDGE
+
             RomEntity(
                 uriString = documentUri.toString(),
                 title = cleanRomTitle(displayName),
-                platformCode = ConsolePlatform.CARTRIDGE.name,
+                platformCode = platform.name,
                 fileExtension = ext,
                 sizeBytes = sizeBytes,
-                folderName = "Loaded Cartridge",
-                treeUriString = "single_cartridge"
+                folderName = detectedPs?.shortCode ?: "Retro Cartridge",
+                treeUriString = "single_game"
             )
         }.onFailure { err ->
-            Log.w(TAG, "Failed reading picked cartridge $documentUri: ${err.message}")
+            Log.w(TAG, "Failed reading picked ROM $documentUri: ${err.message}")
         }.getOrNull()
     }
 
     suspend fun scanTreeUri(context: Context, treeUri: Uri): ScanResult = withContext(Dispatchers.IO) {
         val discovered = mutableListOf<RomEntity>()
         val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
-            ?: return@withContext ScanResult("Cartridge Storage", emptyList())
+            ?: return@withContext ScanResult("Phone Storage", emptyList())
 
         val volumeLabel = extractVolumeLabel(rootDocId)
 
@@ -124,12 +133,18 @@ object UsbOtgRomScanner {
                     } else {
                         val ext = displayName.substringAfterLast('.', "").lowercase()
                         if (ext in supportedExtensions) {
+                            val detectedPs = PlayStationCoreCatalog.detectSystemForFile(
+                                fileName = displayName,
+                                folderName = parentFolderName,
+                                sizeBytes = size
+                            )
+                            val platform = detectedPs?.platform ?: ConsolePlatform.CARTRIDGE
                             val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                             out.add(
                                 RomEntity(
                                     uriString = docUri.toString(),
                                     title = cleanRomTitle(displayName),
-                                    platformCode = ConsolePlatform.CARTRIDGE.name,
+                                    platformCode = platform.name,
                                     fileExtension = ext,
                                     sizeBytes = size,
                                     folderName = parentFolderName,
@@ -167,5 +182,5 @@ object UsbOtgRomScanner {
         }
     }
 
-    private const val TAG = "UsbOtgRomScanner"
+    private const val TAG = "ConsoleRomScanner"
 }

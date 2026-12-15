@@ -83,6 +83,20 @@ object HardwareProfiler {
             }
             TileKind.BUNDLED_CARTRIDGE,
             TileKind.LOCAL_CARTRIDGE -> PerformanceAdvice.IN_APP_VM
+            TileKind.LOCAL_PLAYSTATION_ROM -> when (item.platform) {
+                ConsolePlatform.PS2 -> when {
+                    potatoModeEnabled -> PerformanceAdvice.POTATO_BOOSTED
+                    profile.tier == HardwareTier.TIER_S -> PerformanceAdvice.FPS_60_READY
+                    else -> PerformanceAdvice.TURN_ON_POTATO
+                }
+                ConsolePlatform.PSP -> when {
+                    potatoModeEnabled -> PerformanceAdvice.POTATO_BOOSTED
+                    profile.tier == HardwareTier.TIER_B -> PerformanceAdvice.TURN_ON_POTATO
+                    else -> PerformanceAdvice.FPS_60_READY
+                }
+                else -> PerformanceAdvice.FPS_60_READY
+            }
+            TileKind.LOAD_PLAYSTATION_ROM_ACTION -> PerformanceAdvice.FPS_60_READY
             TileKind.TV_OUTPUT_ACTION -> when (profile.tier) {
                 HardwareTier.TIER_B -> if (potatoModeEnabled) PerformanceAdvice.POTATO_BOOSTED else PerformanceAdvice.BEST_VIA_STREAM
                 else -> PerformanceAdvice.FPS_60_READY

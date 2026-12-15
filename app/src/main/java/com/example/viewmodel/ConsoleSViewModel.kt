@@ -12,9 +12,13 @@ import com.example.audio.ConsoleSoundEngine
 import com.example.data.ConsoleDatabase
 import com.example.data.ConsolePreferencesRepository
 import com.example.data.RomRepository
+import android.graphics.Bitmap
 import com.example.engine.Chip8VirtualConsole
 import com.example.engine.ConsoleGameEngine
 import com.example.engine.ConsoleSceneSnapshot
+import com.example.engine.PlayStationCoreCatalog
+import com.example.engine.PlayStationSystem
+import com.example.ui.games.PlayStationSession
 import com.example.input.ConsoleInputAction
 import com.example.input.ControllerInputBus
 import com.example.model.BootStage
@@ -57,7 +61,7 @@ import java.util.Locale
 
 class ConsoleSViewModel(application: Application) : AndroidViewModel(application) {
 
-    enum class ActiveSessionKind { XMB, NATIVE_GAME, CARTRIDGE }
+    enum class ActiveSessionKind { XMB, NATIVE_GAME, CARTRIDGE, PLAYSTATION }
 
     private val appContext = application.applicationContext
     private val prefsRepo = ConsolePreferencesRepository(appContext)
@@ -99,6 +103,9 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
 
     private val _activeSessionTitle = MutableStateFlow("ConsoleS XMB")
     val activeSessionTitle: StateFlow<String> = _activeSessionTitle.asStateFlow()
+
+    private val _activePlayStationSession = MutableStateFlow<PlayStationSession?>(null)
+    val activePlayStationSession: StateFlow<PlayStationSession?> = _activePlayStationSession.asStateFlow()
 
     private val _activeProfile = MutableStateFlow(profiles.first())
     val activeProfile: StateFlow<UserProfile> = _activeProfile.asStateFlow()
@@ -184,16 +191,17 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
     }.stateIn(viewModelScope, SharingStarted.Eagerly, TvMirrorState())
 
     /**
-     * 100% Self-Contained Built-In ConsoleS Engine Summary (Zero external emulator/Moonlight dependencies!)
+     * 100% Self-Contained Built-In ConsoleS Engine Summary (Open-Source LibretroDroid + Native Cores!)
      */
-    val builtInEnginesStatus: List<Pair<String, Boolean>> = listOf(
-        "ConsoleS Native 60fps Game Engine (5 Games)" to true,
-        "Built-In CHIP-8 / Super-CHIP Retro VM" to true,
-        "Dedicated Wi-Fi Smart TV Broadcast (:8080)" to true,
-        "Wireless Smart View / Cast TV Output" to true,
-        "Built-In Full-Screen DualShock 4 Deck" to true,
-        "S!pad Wireless Controller Hub (:9090 / :8765)" to true
-    )
+    val builtInEnginesStatus: List<Pair<String, Boolean>>
+        get() = PlayStationCoreCatalog.inspectBundledCoreStatus(appContext) + listOf(
+            "ConsoleS Native 60fps Game Engine (5 Games)" to true,
+            "Built-In CHIP-8 / Super-CHIP Retro VM" to true,
+            "Dedicated Wi-Fi Smart TV Broadcast (:8080)" to true,
+            "Wireless Smart View / Cast TV Output" to true,
+            "Built-In Full-Screen DualShock 4 Deck" to true,
+            "S!pad Wireless Controller Hub (:9090 / :8765)" to true
+        )
 
     private val baseTiles: List<GameTileItem> = buildList {
         // 5 Built-In ConsoleS Original 60fps Games
@@ -260,7 +268,16 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
                 )
             )
         }
-        // Self-Contained Wireless System Tiles
+        // Self-Contained PlayStation & Wireless System Tiles
+        add(
+            GameTileItem(
+                id = "system_load_ps_rom",
+                title = "Load PSP / PS1 / PS2 Game",
+                subtitle = "Run .iso, .cso, .chd, .pbp, .bin natively in-app",
+                platform = ConsolePlatform.PSP,
+                kind = TileKind.LOAD_PLAYSTATION_ROM_ACTION
+            )
+        )
         add(
             GameTileItem(
                 id = "system_load_cartridge",
@@ -291,15 +308,21 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
     }
 
     val visibleTiles: StateFlow<List<GameTileItem>> = combine(cachedRoms, _selectedFilter) { roms, filter ->
+        val psLoadAction = baseTiles.filter { it.kind == TileKind.LOAD_PLAYSTATION_ROM_ACTION }
+        val psRoms = roms.filter { it.kind == TileKind.LOCAL_PLAYSTATION_ROM }
+        val cartRoms = roms.filter { it.kind == TileKind.LOCAL_CARTRIDGE }
         val originals = baseTiles.filter { it.platform == ConsolePlatform.ARCADE }
         val bundledCarts = baseTiles.filter { it.kind == TileKind.BUNDLED_CARTRIDGE }
         val systemTiles = baseTiles.filter { it.platform == ConsolePlatform.SYSTEM }
         when (filter) {
-            ConsolePlatform.ALL -> originals + bundledCarts + roms + systemTiles
+            ConsolePlatform.ALL -> psRoms + psLoadAction + originals + bundledCarts + cartRoms + systemTiles
+            ConsolePlatform.PSP -> psRoms.filter { it.platform == ConsolePlatform.PSP } + psLoadAction
+            ConsolePlatform.PS1 -> psRoms.filter { it.platform == ConsolePlatform.PS1 } + psLoadAction
+            ConsolePlatform.PS2 -> psRoms.filter { it.platform == ConsolePlatform.PS2 } + psLoadAction
             ConsolePlatform.ARCADE -> originals
-            ConsolePlatform.CARTRIDGE -> bundledCarts + roms + listOf(systemTiles.first())
+            ConsolePlatform.CARTRIDGE -> bundledCarts + cartRoms + listOfNotNull(systemTiles.firstOrNull())
             ConsolePlatform.SYSTEM -> systemTiles
-            else -> originals + bundledCarts + roms + systemTiles
+            else -> psRoms + psLoadAction + originals + bundledCarts + cartRoms + systemTiles
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, baseTiles)
 
@@ -349,6 +372,9 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
                         }
                         _sceneSnapshot.value = ConsoleSceneSnapshot.RetroCartridgeFrame(chip8Vm.snapshot())
                     }
+                    ActiveSessionKind.PLAYSTATION -> {
+                        // GLRetroView renders live OpenGL frames directly & pushes PixelCopy frames to TV
+                    }
                     ActiveSessionKind.XMB -> {
                         if (!s.potatoModeEnabled) {
                             xmbWavePhase = (xmbWavePhase + dt * 1.4f) % 62.83f
@@ -377,8 +403,8 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
 
-                // 60Hz during active gameplay, 30Hz idle on XMB to save phone battery
-                val delayMs = if (_activeSessionKind.value == ActiveSessionKind.XMB) 33L else 16L
+                // 60Hz during active gameplay, 30Hz idle on XMB / PlayStation OpenGL mode
+                val delayMs = if (_activeSessionKind.value == ActiveSessionKind.XMB || _activeSessionKind.value == ActiveSessionKind.PLAYSTATION) 33L else 16L
                 delay(delayMs)
             }
         }
@@ -599,6 +625,9 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
     private fun cycleFilterTab(delta: Int) {
         val tabs = listOf(
             ConsolePlatform.ALL,
+            ConsolePlatform.PSP,
+            ConsolePlatform.PS1,
+            ConsolePlatform.PS2,
             ConsolePlatform.ARCADE,
             ConsolePlatform.CARTRIDGE,
             ConsolePlatform.SYSTEM
@@ -646,6 +675,23 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
                     postNotification("Cartridge Missing", "Reload the .ch8 cartridge file from storage", 0xFFFFB830)
                 }
             }
+            TileKind.LOCAL_PLAYSTATION_ROM -> {
+                val uriStr = item.uriString
+                val psSystem = PlayStationCoreCatalog.fromPlatform(item.platform) ?: PlayStationSystem.PSP
+                if (uriStr != null) {
+                    val fileName = "${item.title}.${item.fileExtension ?: "iso"}"
+                    launchPlayStationSession(
+                        gameId = item.id,
+                        title = item.title,
+                        fileName = fileName,
+                        uriString = uriStr,
+                        system = psSystem
+                    )
+                } else {
+                    postNotification("Game File Missing", "Re-select ${item.title} from storage", 0xFFFFB830)
+                }
+            }
+            TileKind.LOAD_PLAYSTATION_ROM_ACTION,
             TileKind.LOAD_CARTRIDGE_ACTION -> {
                 onRequestPickCartridge?.invoke()
             }
@@ -656,6 +702,43 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
                 _activeScreen.value = ConsoleScreen.ABOUT_CREATOR
             }
         }
+    }
+
+    private fun launchPlayStationSession(
+        gameId: String,
+        title: String,
+        fileName: String,
+        uriString: String,
+        system: PlayStationSystem
+    ) {
+        viewModelScope.launch { romRepo.markPlayed(uriString) }
+        soundEngine.suspendedForPotatoGameplay = settings.value.potatoModeEnabled
+        _activePlayStationSession.value = PlayStationSession(
+            gameId = gameId,
+            title = title,
+            fileName = fileName,
+            uriString = uriString,
+            system = system
+        )
+        _activeSessionKind.value = ActiveSessionKind.PLAYSTATION
+        _activeSessionTitle.value = "${system.shortCode} • $title"
+        _activeScreen.value = ConsoleScreen.PLAYING_PLAYSTATION
+    }
+
+    fun switchPlayStationCore(newSystem: PlayStationSystem) {
+        val current = _activePlayStationSession.value ?: return
+        soundEngine.play(ConsoleSoundEngine.SoundCue.NAV_FOCUS_TICK)
+        _activePlayStationSession.value = current.copy(system = newSystem)
+        _activeSessionTitle.value = "${newSystem.shortCode} • ${current.title}"
+        postNotification("Switched Core", "Running ${current.title} on ${newSystem.coreDisplayName}", 0xFF00A8FF)
+    }
+
+    fun pushPlayStationTvFrame(bitmap: Bitmap) {
+        tvBroadcastServer.pushExternalVideoFrame(bitmap)
+    }
+
+    fun clearPlayStationTvFrame() {
+        tvBroadcastServer.clearExternalVideoFrame()
     }
 
     private fun startNativeGame(gameId: NativeGameId) {
@@ -793,12 +876,15 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
         _activeScreen.value = when (_activeSessionKind.value) {
             ActiveSessionKind.NATIVE_GAME -> ConsoleScreen.PLAYING_GAME
             ActiveSessionKind.CARTRIDGE -> ConsoleScreen.PLAYING_CARTRIDGE
+            ActiveSessionKind.PLAYSTATION -> ConsoleScreen.PLAYING_PLAYSTATION
             ActiveSessionKind.XMB -> ConsoleScreen.HOME_XMB
         }
     }
 
     fun exitActiveGameToXmb(keepControllerDeck: Boolean = false) {
         soundEngine.suspendedForPotatoGameplay = false
+        tvBroadcastServer.clearExternalVideoFrame()
+        _activePlayStationSession.value = null
         soundEngine.play(ConsoleSoundEngine.SoundCue.BACK_CANCEL)
         _activeSessionKind.value = ActiveSessionKind.XMB
         _activeSessionTitle.value = "ConsoleS XMB"
@@ -968,24 +1054,46 @@ class ConsoleSViewModel(application: Application) : AndroidViewModel(application
             if (entity != null) {
                 romRepo.upsertSingle(entity)
                 soundEngine.play(ConsoleSoundEngine.SoundCue.SYSTEM_NOTIFICATION)
-                postNotification("Cartridge Added", "Launching ${entity.title} in Built-In Retro VM", 0xFF2EE59D)
-                launchLocalCartridgeFromUri(entity.title, documentUri)
+                val platform = runCatching { ConsolePlatform.valueOf(entity.platformCode) }
+                    .getOrDefault(ConsolePlatform.CARTRIDGE)
+                val psSystem = PlayStationCoreCatalog.fromPlatform(platform)
+                if (psSystem != null) {
+                    postNotification(
+                        title = "${psSystem.shortCode} Game Loaded",
+                        subtitle = "Launching ${entity.title} on ${psSystem.coreDisplayName}",
+                        accentHex = 0xFF2EE59D
+                    )
+                    launchPlayStationSession(
+                        gameId = "ps_${entity.uriString.hashCode()}",
+                        title = entity.title,
+                        fileName = "${entity.title}.${entity.fileExtension}",
+                        uriString = entity.uriString,
+                        system = psSystem
+                    )
+                } else {
+                    postNotification("Cartridge Added", "Launching ${entity.title} in Built-In Retro VM", 0xFF2EE59D)
+                    launchLocalCartridgeFromUri(entity.title, documentUri)
+                }
             } else {
-                postNotification("Invalid Cartridge", "Choose a .ch8, .c8, .sc8, or .rom file", 0xFFFFB830)
+                postNotification(
+                    title = "Unsupported Game File",
+                    subtitle = "Pick a PSP (.iso/.cso/.pbp), PS1 (.bin/.cue/.chd), PS2 (.iso/.chd), or .ch8 file",
+                    accentHex = 0xFFFFB830
+                )
             }
         }
     }
 
     fun onUsbTreeMounted(treeUri: Uri) {
         viewModelScope.launch {
-            postNotification("Scanning Retro Cartridges...", "Indexing .ch8, .c8, .sc8, and .rom files")
+            postNotification("Scanning PlayStation & Retro ROMs...", "Indexing PSP, PS1, PS2 & 8-Bit game files")
             val result = UsbOtgRomScanner.scanTreeUri(appContext, treeUri)
             romRepo.replaceForTree(treeUri.toString(), result.roms)
             prefsRepo.addMountedUsbUri(treeUri.toString(), result.volumeLabel)
             soundEngine.play(ConsoleSoundEngine.SoundCue.SYSTEM_NOTIFICATION)
             postNotification(
-                title = "Cartridge Folder Mounted • ${result.volumeLabel}",
-                subtitle = "${result.roms.size} playable cartridges added to Retro ROMs",
+                title = "Game Folder Mounted • ${result.volumeLabel}",
+                subtitle = "${result.roms.size} PlayStation & Retro games added to XMB",
                 accentHex = 0xFF2EE59D
             )
         }

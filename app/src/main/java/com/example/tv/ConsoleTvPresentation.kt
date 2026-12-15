@@ -31,7 +31,8 @@ import kotlinx.coroutines.launch
 class ConsoleTvPresentation(
     outerContext: Context,
     display: Display,
-    private val sceneFlow: StateFlow<ConsoleSceneSnapshot>
+    private val sceneFlow: StateFlow<ConsoleSceneSnapshot>,
+    private val externalFrameProvider: () -> android.graphics.Bitmap? = { null }
 ) : Presentation(outerContext, display) {
 
     private var uiScope: CoroutineScope? = null
@@ -40,7 +41,7 @@ class ConsoleTvPresentation(
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val view = TvSceneView(context, sceneFlow.value)
+        val view = TvSceneView(context, sceneFlow.value, externalFrameProvider)
         canvasView = view
         setContentView(view)
     }
@@ -64,10 +65,13 @@ class ConsoleTvPresentation(
 
     private class TvSceneView(
         context: Context,
-        initialSnapshot: ConsoleSceneSnapshot
+        initialSnapshot: ConsoleSceneSnapshot,
+        private val externalFrameProvider: () -> android.graphics.Bitmap?
     ) : View(context) {
         @Volatile
         private var currentSnapshot: ConsoleSceneSnapshot = initialSnapshot
+        private val framePaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        private val destRect = android.graphics.RectF()
 
         fun updateSnapshot(snapshot: ConsoleSceneSnapshot) {
             currentSnapshot = snapshot
@@ -76,23 +80,42 @@ class ConsoleTvPresentation(
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            ConsoleCanvasRenderer.drawScene(
-                canvas = canvas,
-                width = width.toFloat(),
-                height = height.toFloat(),
-                snapshot = currentSnapshot
-            )
+            val ext = externalFrameProvider()
+            if (ext != null && !ext.isRecycled && width > 0 && height > 0) {
+                canvas.drawColor(android.graphics.Color.BLACK)
+                val srcAspect = ext.width.toFloat() / ext.height.coerceAtLeast(1).toFloat()
+                val dstAspect = width.toFloat() / height.toFloat()
+                if (srcAspect > dstAspect) {
+                    val drawH = width / srcAspect
+                    val top = (height - drawH) * 0.5f
+                    destRect.set(0f, top, width.toFloat(), top + drawH)
+                } else {
+                    val drawW = height * srcAspect
+                    val left = (width - drawW) * 0.5f
+                    destRect.set(left, 0f, left + drawW, height.toFloat())
+                }
+                canvas.drawBitmap(ext, null, destRect, framePaint)
+                postInvalidateDelayed(33L)
+            } else {
+                ConsoleCanvasRenderer.drawScene(
+                    canvas = canvas,
+                    width = width.toFloat(),
+                    height = height.toFloat(),
+                    snapshot = currentSnapshot
+                )
+            }
         }
     }
 }
 
 /**
- * Lifecycle-safe hot-plug manager that listens to Android DisplayManager for external
- * HDMI / USB-C / Extended Smart View TV displays and binds ConsoleTvPresentation automatically.
+ * Lifecycle-safe hot-plug manager that listens to Android DisplayManager for
+ * Wireless Smart View secondary TV displays and binds ConsoleTvPresentation automatically.
  */
 class ConsoleTvDisplayManager(
     private val activityContext: Context,
     private val sceneFlow: StateFlow<ConsoleSceneSnapshot>,
+    private val externalFrameProvider: () -> android.graphics.Bitmap? = { null },
     private val onDisplayStateChanged: (isActive: Boolean, displayName: String?) -> Unit
 ) {
     private val displayManager =
@@ -138,7 +161,7 @@ class ConsoleTvDisplayManager(
         }
         dismissPresentation()
         runCatching {
-            val presentation = ConsoleTvPresentation(activityContext, externalDisplay, sceneFlow)
+            val presentation = ConsoleTvPresentation(activityContext, externalDisplay, sceneFlow, externalFrameProvider)
             presentation.show()
             activePresentation = presentation
             activeDisplayId = externalDisplay.displayId

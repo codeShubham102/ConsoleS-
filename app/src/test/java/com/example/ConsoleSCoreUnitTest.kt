@@ -6,6 +6,8 @@ import com.example.data.RomRepository
 import com.example.engine.Chip8VirtualConsole
 import com.example.engine.ConsoleGameEngine
 import com.example.engine.ConsoleSceneSnapshot
+import com.example.engine.PlayStationCoreCatalog
+import com.example.engine.PlayStationSystem
 import com.example.input.ControllerInputBus
 import com.example.model.ConsoleSettings
 import com.example.model.ConsoleThemeId
@@ -181,5 +183,39 @@ class ConsoleSCoreUnitTest {
                 NativeGameId.RETRO_ARENA -> assertTrue(frame is ConsoleSceneSnapshot.RetroArenaFrame)
             }
         }
+    }
+
+    @Test
+    fun `playstation core catalog detects PSP, PS1, and PS2 games and builds Potato Mode variables`() {
+        assertEquals(
+            PlayStationSystem.PSP,
+            PlayStationCoreCatalog.detectSystemForFile("God_of_War_Chains.cso", "Games", 850L * 1024L * 1024L)
+        )
+        assertEquals(
+            PlayStationSystem.PSP,
+            PlayStationCoreCatalog.detectSystemForFile("GTA_Vice_City.iso", "PSP", 1200L * 1024L * 1024L)
+        )
+        assertEquals(
+            PlayStationSystem.PS1,
+            PlayStationCoreCatalog.detectSystemForFile("Tekken_3.chd", "Games", 420L * 1024L * 1024L)
+        )
+        assertEquals(
+            PlayStationSystem.PS1,
+            PlayStationCoreCatalog.detectSystemForFile("Crash_Bandicoot.bin", "Downloads", 500L * 1024L * 1024L)
+        )
+        assertEquals(
+            PlayStationSystem.PS2,
+            PlayStationCoreCatalog.detectSystemForFile("San_Andreas.iso", "PS2", 3400L * 1024L * 1024L)
+        )
+        assertEquals(
+            PlayStationSystem.PS2,
+            PlayStationCoreCatalog.detectSystemForFile("Final_Fantasy_X.iso", "Games", 2600L * 1024L * 1024L)
+        )
+
+        val pspPotato = PlayStationCoreCatalog.buildCoreVariables(PlayStationSystem.PSP, potatoModeEnabled = true)
+        val pspStandard = PlayStationCoreCatalog.buildCoreVariables(PlayStationSystem.PSP, potatoModeEnabled = false)
+        assertEquals("480x272", pspPotato.first { it.key == "ppsspp_internal_resolution" }.value)
+        assertEquals("960x544", pspStandard.first { it.key == "ppsspp_internal_resolution" }.value)
+        assertEquals("enabled", pspPotato.first { it.key == "ppsspp_auto_frameskip" }.value)
     }
 }

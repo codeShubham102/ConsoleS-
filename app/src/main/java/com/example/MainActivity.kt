@@ -39,6 +39,7 @@ import com.example.ui.components.FlowWaveBackground
 import com.example.ui.components.Ps4NotificationToast
 import com.example.ui.gamepad.VirtualDualShockOverlay
 import com.example.ui.games.NativeGamePlayerScreen
+import com.example.ui.games.PlayStationEmulatorScreen
 import com.example.ui.games.RetroCartridgeScreen
 import com.example.ui.games.TvControllerDeckScreen
 import com.example.ui.overlays.SpadPairingDialog
@@ -63,6 +64,7 @@ class MainActivity : ComponentActivity() {
         tvDisplayManager = ConsoleTvDisplayManager(
             activityContext = this,
             sceneFlow = viewModel.sceneSnapshot,
+            externalFrameProvider = { viewModel.tvBroadcastServer.latestExternalFrame() },
             onDisplayStateChanged = { isActive, displayName ->
                 viewModel.onHdmiPresentationChanged(isActive, displayName)
             }
@@ -134,6 +136,7 @@ private fun ConsoleSAppRoot(
     val bootStage by viewModel.bootStage.collectAsState()
     val activeScreen by viewModel.activeScreen.collectAsState()
     val activeSessionTitle by viewModel.activeSessionTitle.collectAsState()
+    val activePlayStationSession by viewModel.activePlayStationSession.collectAsState()
     val sceneSnapshot by viewModel.sceneSnapshot.collectAsState()
     val activeProfile by viewModel.activeProfile.collectAsState()
     val bootFocusIdx by viewModel.bootFocusedProfileIdx.collectAsState()
@@ -205,6 +208,7 @@ private fun ConsoleSAppRoot(
         } else {
             val isFullCanvasScreen = activeScreen == ConsoleScreen.PLAYING_GAME ||
                 activeScreen == ConsoleScreen.PLAYING_CARTRIDGE ||
+                activeScreen == ConsoleScreen.PLAYING_PLAYSTATION ||
                 activeScreen == ConsoleScreen.CONTROLLER_DECK
 
             if (!isFullCanvasScreen) {
@@ -303,6 +307,24 @@ private fun ConsoleSAppRoot(
                     onExit = { viewModel.exitActiveGameToXmb(keepControllerDeck = false) }
                 )
 
+                ConsoleScreen.PLAYING_PLAYSTATION -> {
+                    val psSession = activePlayStationSession
+                    if (psSession != null) {
+                        PlayStationEmulatorScreen(
+                            session = psSession,
+                            potatoModeEnabled = settings.potatoModeEnabled,
+                            tvMirrorState = tvMirrorState,
+                            virtualPadLayout = settings.virtualPadLayout,
+                            onUpdateVirtualPadLayout = viewModel::updateVirtualPadLayout,
+                            onSwitchSystemCore = viewModel::switchPlayStationCore,
+                            onPushTvGameFrame = viewModel::pushPlayStationTvFrame,
+                            onClearTvGameFrame = viewModel::clearPlayStationTvFrame,
+                            onNotify = viewModel::postNotification,
+                            onExit = { viewModel.exitActiveGameToXmb(keepControllerDeck = false) }
+                        )
+                    }
+                }
+
                 ConsoleScreen.CONTROLLER_DECK -> TvControllerDeckScreen(
                     layout = settings.virtualPadLayout,
                     tvMirrorState = tvMirrorState,
@@ -324,6 +346,7 @@ private fun ConsoleSAppRoot(
             // Optional Translucent Virtual DualShock 4 Overlay over XMB or Handheld Games
             if (settings.virtualPadLayout.visible &&
                 activeScreen != ConsoleScreen.CONTROLLER_DECK &&
+                activeScreen != ConsoleScreen.PLAYING_PLAYSTATION &&
                 activeScreen != ConsoleScreen.SETTINGS &&
                 activeScreen != ConsoleScreen.ABOUT_CREATOR
             ) {

@@ -51,6 +51,7 @@ class ConsoleTvBroadcastServer(
     private var renderJob: Job? = null
 
     private val latestJpeg = AtomicReference<ByteArray?>(null)
+    private val externalGameFrame = AtomicReference<Bitmap?>(null)
     private val clientCount = AtomicInteger(0)
 
     private val _status = MutableStateFlow(BroadcastStatus())
@@ -58,6 +59,24 @@ class ConsoleTvBroadcastServer(
 
     @Volatile
     private var potatoMode: Boolean = false
+
+    fun pushExternalVideoFrame(source: Bitmap) {
+        if (source.isRecycled) return
+        val copy = runCatching { source.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() ?: return
+        val prev = externalGameFrame.getAndSet(copy)
+        if (prev != null && !prev.isRecycled) {
+            runCatching { prev.recycle() }
+        }
+    }
+
+    fun clearExternalVideoFrame() {
+        val prev = externalGameFrame.getAndSet(null)
+        if (prev != null && !prev.isRecycled) {
+            runCatching { prev.recycle() }
+        }
+    }
+
+    fun latestExternalFrame(): Bitmap? = externalGameFrame.get()
 
     fun updatePotatoMode(enabled: Boolean) {
         potatoMode = enabled
@@ -109,6 +128,7 @@ class ConsoleTvBroadcastServer(
         serverSocket = null
         clientCount.set(0)
         latestJpeg.set(null)
+        clearExternalVideoFrame()
         _status.value = BroadcastStatus()
     }
 
@@ -131,23 +151,33 @@ class ConsoleTvBroadcastServer(
                     val targetIntervalMs = if (isPotato) 38L else 33L // ~26–30fps crisp TV MJPEG
                     val jpegQuality = if (isPotato) 58 else 74
 
-                    if (bitmap == null || bmpWidth != targetW || bmpHeight != targetH) {
-                        bitmap?.recycle()
-                        bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-                        canvas = Canvas(bitmap)
-                        bmpWidth = targetW
-                        bmpHeight = targetH
-                    }
-
-                    val c = canvas
-                    val b = bitmap
-                    if (c != null && b != null) {
-                        val snapshot = sceneFlow.value
-                        ConsoleCanvasRenderer.drawScene(c, targetW.toFloat(), targetH.toFloat(), snapshot)
+                    val extFrame = externalGameFrame.get()
+                    if (extFrame != null && !extFrame.isRecycled) {
                         baos.reset()
-                        b.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos)
-                        latestJpeg.set(baos.toByteArray())
-                        frames++
+                        runCatching {
+                            extFrame.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos)
+                            latestJpeg.set(baos.toByteArray())
+                            frames++
+                        }
+                    } else {
+                        if (bitmap == null || bmpWidth != targetW || bmpHeight != targetH) {
+                            bitmap?.recycle()
+                            bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                            canvas = Canvas(bitmap)
+                            bmpWidth = targetW
+                            bmpHeight = targetH
+                        }
+
+                        val c = canvas
+                        val b = bitmap
+                        if (c != null && b != null) {
+                            val snapshot = sceneFlow.value
+                            ConsoleCanvasRenderer.drawScene(c, targetW.toFloat(), targetH.toFloat(), snapshot)
+                            baos.reset()
+                            b.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos)
+                            latestJpeg.set(baos.toByteArray())
+                            frames++
+                        }
                     }
 
                     val now = System.currentTimeMillis()

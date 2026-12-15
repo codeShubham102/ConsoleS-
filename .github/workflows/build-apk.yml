@@ -61,6 +61,53 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
+      - name: Bundle Open-Source PlayStation Cores (PPSSPP, PCSX-ReARMed PS1, Play! PS2)
+        run: |
+          set -e
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a app/src/main/assets/PPSSPP /tmp/ps_cores
+
+          fetch_core() {
+            ABI="$1"
+            CORE="$2"
+            URL="https://buildbot.libretro.com/nightly/android/latest/${ABI}/${CORE}_libretro_android.so.zip"
+            ZIP="/tmp/ps_cores/${ABI}_${CORE}.zip"
+            echo "Downloading ${ABI} ${CORE} core from ${URL}..."
+            if curl -fsSL --retry 3 --retry-delay 3 "$URL" -o "$ZIP"; then
+              unzip -o -q "$ZIP" -d "/tmp/ps_cores/${ABI}_${CORE}"
+              SO_FILE="$(find "/tmp/ps_cores/${ABI}_${CORE}" -name '*.so' | head -n 1)"
+              if [ -n "$SO_FILE" ]; then
+                cp "$SO_FILE" "app/src/main/jniLibs/${ABI}/lib${CORE}_libretro_android.so"
+                echo "Bundled app/src/main/jniLibs/${ABI}/lib${CORE}_libretro_android.so"
+              fi
+            else
+              echo "::warning::Could not fetch ${ABI} ${CORE} core from Libretro buildbot."
+            fi
+          }
+
+          # ARM64 (modern Android phones/tablets)
+          fetch_core arm64-v8a ppsspp
+          fetch_core arm64-v8a pcsx_rearmed
+          fetch_core arm64-v8a play
+
+          # ARMv7 (32-bit compatibility for PSP & PS1)
+          fetch_core armeabi-v7a ppsspp
+          fetch_core armeabi-v7a pcsx_rearmed
+
+          # Official PPSSPP system assets (fonts, flash0, ppge_atlas.zim, shaders)
+          echo "Downloading PPSSPP system assets..."
+          if curl -fsSL --retry 3 --retry-delay 3 "https://buildbot.libretro.com/assets/system/PPSSPP.zip" -o /tmp/ps_cores/PPSSPP.zip; then
+            unzip -o -q /tmp/ps_cores/PPSSPP.zip -d /tmp/ps_cores/ppsspp_assets
+            if [ -d /tmp/ps_cores/ppsspp_assets/PPSSPP ]; then
+              cp -r /tmp/ps_cores/ppsspp_assets/PPSSPP/* app/src/main/assets/PPSSPP/
+            else
+              cp -r /tmp/ps_cores/ppsspp_assets/* app/src/main/assets/PPSSPP/
+            fi
+          else
+            echo "::warning::Could not fetch PPSSPP system assets."
+          fi
+
+          ls -lh app/src/main/jniLibs/arm64-v8a/ app/src/main/jniLibs/armeabi-v7a/
+
       - name: Build Debug APK
         run: |
           ./gradlew :app:assembleDebug --stacktrace
